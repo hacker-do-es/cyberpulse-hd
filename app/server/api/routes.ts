@@ -9,6 +9,7 @@ import {
 import { stackController } from '../controllers/stackController';
 import { assetController } from '../controllers/assetController';
 import { inventoryController } from '../controllers/inventoryController';
+import { githubController } from '../controllers/githubController';
 import { tenantSettingsController } from '../controllers/tenantSettingsController';
 import { userController } from '../controllers/userController';
 import { platformUserController } from '../controllers/platformUserController';
@@ -95,6 +96,15 @@ export function apiRouter(appVersion: string): express.Router {
   api.get('/inventory/tokens', ...tenantCan('agents.tokens'), handle(inventoryController.listTokens));
   api.post('/inventory/tokens', ...tenantCan('agents.tokens'), writeLimiter, handle(inventoryController.createToken));
   api.delete('/inventory/tokens/:id', ...tenantCan('agents.tokens'), writeLimiter, handle(inventoryController.revokeToken));
+
+  /* GitHub: connections (admins), sync and what it found. */
+  api.get('/github/connections', ...tenantCan('inventory.read'), handle(githubController.list));
+  api.post('/github/connections', ...tenantCan('integrations.github'), writeLimiter, handle(githubController.create));
+  api.put('/github/connections/:id', ...tenantCan('integrations.github'), writeLimiter, handle(githubController.update));
+  api.delete('/github/connections/:id', ...tenantCan('integrations.github'), writeLimiter, handle(githubController.remove));
+  api.post('/github/connections/:id/sync', ...tenantCan('inventory.write'), writeLimiter, handle(githubController.sync));
+  api.get('/github/repositories', ...tenantCan('inventory.read'), handle(githubController.repositories));
+  api.get('/github/repositories/:assetId/alerts', ...tenantCan('inventory.read'), handle(githubController.alerts));
 
   /* Company: settings and AI provider */
   api.get('/tenant/settings', ...tenantCan('settings.manage'), handle(tenantSettingsController.get));

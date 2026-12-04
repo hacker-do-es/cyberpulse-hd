@@ -21,6 +21,7 @@ import ChannelsTab from './hd/ChannelsTab';
 import SettingsTab from './hd/SettingsTab';
 import { AssetsTab, TechnologiesTab } from './hd/InventoryTabs';
 import AgentsTab from './hd/AgentsTab';
+import GithubTab from './hd/GithubTab';
 import AdminTab from './hd/AdminTab';
 import AccountDialog from './hd/AccountDialog';
 import {
@@ -320,6 +321,9 @@ export default function Layout() {
       case 'agents':
         if (!hasTenant) return <NeedsCompany onPick={pickCompany} />;
         return <AgentsTab key={`agents-${me?.activeTenant?.id}`} />;
+      case 'github':
+        if (!hasTenant) return <NeedsCompany onPick={pickCompany} />;
+        return <GithubTab key={`github-${me?.activeTenant?.id}`} />;
       case 'settings':
         if (!hasTenant) return <NeedsCompany onPick={pickCompany} />;
         return <SettingsTab key={`settings-${me?.activeTenant?.id}`} />;

@@ -141,7 +141,7 @@ export const techStack = sqliteTable('user_tech_stack', {
    client's assets it affects. Asset names are sensitive (they map the
    client's attack surface): they are never sent to the AI provider nor to
    LinkedIn, and digests only include them on channels that opt in. */
-export const ASSET_TYPES = ['server', 'workstation', 'laptop', 'network', 'firewall', 'cloud', 'saas', 'application', 'database', 'mobile', 'iot', 'identity', 'monitoring', 'cicd', 'automation', 'siem', 'vpn', 'dns', 'proxy', 'security', 'container', 'other'] as const;
+export const ASSET_TYPES = ['server', 'workstation', 'laptop', 'network', 'firewall', 'cloud', 'saas', 'application', 'database', 'mobile', 'iot', 'identity', 'monitoring', 'cicd', 'automation', 'siem', 'vpn', 'dns', 'proxy', 'security', 'container', 'repository', 'other'] as const;
 export type AssetType = (typeof ASSET_TYPES)[number];
 export const ASSET_CRITICALITIES = ['low', 'medium', 'high'] as const;
 export type AssetCriticality = (typeof ASSET_CRITICALITIES)[number];
@@ -173,7 +173,7 @@ export const assets = sqliteTable('assets', {
 }, (t) => [
   uniqueIndex('idx_assets_tenant_agent').on(t.tenantId, t.agentId),
   uniqueIndex('idx_assets_tenant_name').on(t.tenantId, sql`${t.name} COLLATE NOCASE`),
-  check('assets_type_check', sql`${t.type} IN ('server', 'workstation', 'laptop', 'network', 'firewall', 'cloud', 'saas', 'application', 'database', 'mobile', 'iot', 'identity', 'monitoring', 'cicd', 'automation', 'siem', 'vpn', 'dns', 'proxy', 'security', 'container', 'other')`),
+  check('assets_type_check', sql`${t.type} IN ('server', 'workstation', 'laptop', 'network', 'firewall', 'cloud', 'saas', 'application', 'database', 'mobile', 'iot', 'identity', 'monitoring', 'cicd', 'automation', 'siem', 'vpn', 'dns', 'proxy', 'security', 'container', 'repository', 'other')`),
   check('assets_criticality_check', sql`${t.criticality} IN ('low', 'medium', 'high')`),
 ]);
 
@@ -465,3 +465,73 @@ export const inventoryTokens = sqliteTable('inventory_tokens', {
 }, (t) => [index('idx_inventory_tokens_tenant').on(t.tenantId)]);
 
 export type InventoryTokenRow = typeof inventoryTokens.$inferSelect;
+
+/* ------------------------------------------------------------------ */
+/*  GitHub (F3)                                                        */
+/* ------------------------------------------------------------------ */
+
+/* A company's read-only access to GitHub: a fine-grained personal access
+   token, or a GitHub App installation (app id + private key + installation
+   id). The secret is encrypted at rest and never returned by the API. Each
+   repository it can read becomes an asset of type 'repository' whose
+   technologies are its direct dependencies, base images and runtimes. */
+export const GITHUB_KINDS = ['pat', 'app'] as const;
+export type GithubKind = (typeof GITHUB_KINDS)[number];
+
+export const githubConnections = sqliteTable('github_connections', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: integer('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  kind: text('kind', { enum: GITHUB_KINDS }).notNull(),
+  /* Only repositories of this user or organization (optional for tokens:
+     empty = every repository the token can read). */
+  owner: text('owner'),
+  /* The token (pat) or the app's PEM private key (app), encrypted. */
+  secret: text('secret').notNull(),
+  appId: text('app_id'),
+  installationId: text('installation_id'),
+  includeForks: integer('include_forks', { mode: 'boolean' }).notNull().default(false),
+  includeArchived: integer('include_archived', { mode: 'boolean' }).notNull().default(false),
+  dependabot: integer('dependabot', { mode: 'boolean' }).notNull().default(true),
+  /* never | ok | partial | error */
+  status: text('status').notNull().default('never'),
+  lastSyncAt: text('last_sync_at'),
+  lastError: text('last_error'),
+  repoCount: integer('repo_count').notNull().default(0),
+  createdBy: integer('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: text('created_at').default(now),
+  updatedAt: text('updated_at').default(now),
+}, (t) => [
+  index('idx_github_connections_tenant').on(t.tenantId),
+  check('github_connections_kind_check', sql`${t.kind} IN ('pat', 'app')`),
+]);
+
+export type GithubConnectionRow = typeof githubConnections.$inferSelect;
+
+/* Open Dependabot alerts of a repository asset, replaced on every sync. */
+export const githubAlerts = sqliteTable('github_alerts', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: integer('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  assetId: integer('asset_id').notNull().references(() => assets.id, { onDelete: 'cascade' }),
+  number: integer('number').notNull(),
+  ghsaId: text('ghsa_id'),
+  cveId: text('cve_id'),
+  ecosystem: text('ecosystem'),
+  package: text('package'),
+  manifest: text('manifest'),
+  /* critical | high | medium | low */
+  severity: text('severity'),
+  /* direct | transitive | unknown */
+  relationship: text('relationship'),
+  summary: text('summary'),
+  vulnerableRange: text('vulnerable_range'),
+  fixedIn: text('fixed_in'),
+  url: text('url'),
+  openedAt: text('opened_at'),
+  syncedAt: text('synced_at'),
+}, (t) => [
+  uniqueIndex('idx_github_alerts_asset_number').on(t.assetId, t.number),
+  index('idx_github_alerts_tenant').on(t.tenantId),
+]);
+
+export type GithubAlertRow = typeof githubAlerts.$inferSelect;

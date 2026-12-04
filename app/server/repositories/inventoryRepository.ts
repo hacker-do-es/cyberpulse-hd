@@ -46,7 +46,7 @@ export const inventoryTokenRepository = {
 export function agentAssets(tenantId: number) {
   const db = getDb();
   const rows = db.select().from(assets)
-    .where(and(eq(assets.tenantId, tenantId), isNotNull(assets.agentId)))
+    .where(and(eq(assets.tenantId, tenantId), isNotNull(assets.agentId), sql`${assets.type} <> 'repository'`))
     .orderBy(sql`${assets.name} COLLATE NOCASE`)
     .all();
   const counts = new Map<number, number>();

@@ -9,6 +9,7 @@ import { publishDuePosts } from '../services/linkedin/queueWorker';
 import { runCveJob } from '../services/vuln/cveSync';
 import { cveRepository } from '../repositories/cveRepository';
 import { runOsvJob } from '../services/vuln/osv';
+import { syncAllGithub } from '../useCases/syncGithub';
 
 /* ------------------------------------------------------------------ */
 /*  Scrape                                                             */
@@ -110,6 +111,12 @@ export function startJobs(): void {
   /* Agent-reported distro packages: re-check against OSV once a day (new
      CVEs, tracker updates); reports trigger their own check. */
   cron.schedule('15 4 * * *', () => void runOsvJob());
+
+  /* GitHub repositories: dependencies and Dependabot alerts once a day
+     (before the OSV pass above runs again the next night). */
+  cron.schedule('40 3 * * *', () => {
+    syncAllGithub().catch((err) => console.error('[GITHUB] daily sync failed:', err));
+  });
 
   cron.schedule('* * * * *', () => {
     schedulerTick().catch((err) => console.error('[SCHEDULER] tick failed:', err));

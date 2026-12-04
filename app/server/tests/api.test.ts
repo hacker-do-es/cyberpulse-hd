@@ -1739,3 +1739,170 @@ describe('merging duplicate assets', () => {
     expect(assets.filter((a: any) => a.parentAssetId === hostCopy.id).length).toBe(2);
   });
 });
+
+describe('GitHub integration', () => {
+  const root = new Client();
+  const admin = new Client();
+  const operator = new Client();
+  const member = new Client();
+  const TOKEN = `github_pat_${'A1b2'.repeat(15)}`;
+  const calls: string[] = [];
+  let alertsStatus = 200;
+
+  const repo = (id: number, full: string, extra: Record<string, unknown> = {}) => ({
+    id, full_name: full, name: full.split('/')[1], html_url: `https://github.com/${full}`, default_branch: 'main',
+    fork: false, archived: false, private: true, language: 'TypeScript', owner: { login: full.split('/')[0] }, ...extra,
+  });
+  const blobs: Record<string, string> = {
+    b1: JSON.stringify({ dependencies: { express: '^4.18.0', redis: '^4.6.0' }, devDependencies: { vitest: '^2' } }),
+    b2: JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/express': { version: '4.21.2' }, 'node_modules/redis': { version: '4.7.0' } } }),
+    b3: 'FROM node:24.11.1-alpine\n',
+    b4: 'jobs:\n  b:\n    steps:\n      - uses: tj-actions/changed-files@v45.0.1\n',
+    b5: JSON.stringify({ dependencies: { leftpad: '1.0.0' } }),
+  };
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+  async function transport(url: string, init?: RequestInit): Promise<Response> {
+    const u = new URL(url);
+    calls.push(`${init?.method ?? 'GET'} ${u.pathname}${u.search}`);
+    if ((init?.headers as Record<string, string>)?.Authorization !== `Bearer ${TOKEN}`) return json({ message: 'Bad credentials' }, 401);
+    if (u.pathname === '/user/repos') {
+      return json([repo(101, 'acme/shop'), repo(102, 'acme/fork', { fork: true }), repo(103, 'acme/old', { archived: true }), repo(104, 'other/x')]);
+    }
+    if (u.pathname === '/orgs/acme/repos') return json([repo(101, 'acme/shop')]);
+    if (u.pathname === '/repos/acme/shop/git/trees/main') {
+      return json({ tree: [
+        { path: 'package.json', type: 'blob', sha: 'b1', size: 100 },
+        { path: 'package-lock.json', type: 'blob', sha: 'b2', size: 100 },
+        { path: 'Dockerfile', type: 'blob', sha: 'b3', size: 30 },
+        { path: '.github/workflows/ci.yml', type: 'blob', sha: 'b4', size: 30 },
+        { path: 'node_modules/leftpad/package.json', type: 'blob', sha: 'b5', size: 30 },
+        { path: 'src', type: 'tree', sha: 't1' },
+      ] });
+    }
+    if (u.pathname === '/repos/other/x/git/trees/main') return json({ message: 'Git Repository is empty.' }, 409);
+    const blob = u.pathname.match(/^\/repos\/acme\/shop\/git\/blobs\/(\w+)$/);
+    if (blob) return new Response(blobs[blob[1]], { status: 200 });
+    if (/^\/repos\/[^/]+\/[^/]+\/dependabot\/alerts$/.test(u.pathname)) {
+      if (alertsStatus !== 200) return json({ message: 'Resource not accessible by personal access token' }, alertsStatus);
+      return json(u.pathname.includes('acme/shop') ? [{
+        number: 7, html_url: 'https://github.com/acme/shop/security/dependabot/7', created_at: '2026-11-30T10:00:00Z',
+        dependency: { package: { ecosystem: 'npm', name: 'express' }, manifest_path: 'package-lock.json', relationship: 'direct' },
+        security_advisory: { ghsa_id: 'GHSA-aaaa-bbbb-cccc', cve_id: 'CVE-2026-1111', summary: 'Open redirect', severity: 'high' },
+        security_vulnerability: { vulnerable_version_range: '< 4.22.0', first_patched_version: { identifier: '4.22.0' } },
+      }] : []);
+    }
+    return json({ message: 'Not Found' }, 404);
+  }
+
+  async function waitSynced(client: Client) {
+    for (let i = 0; i < 100; i++) {
+      const c = (await client.req('GET', '/api/github/connections')).body.connections[0];
+      if (c && !c.syncing && c.status !== 'never') return c;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    throw new Error('sync did not finish');
+  }
+
+  it('lets only admins connect GitHub, checks the token first and never returns it', async () => {
+    const { setGithubTransport } = await import('../services/github/client');
+    const { setOsvTransport } = await import('../services/vuln/osv');
+    setGithubTransport(transport);
+    setOsvTransport(async (url: string, init?: RequestInit) => {
+      if (url.includes('/v1/vulns/')) return json({ aliases: [] });
+      const body = JSON.parse(String(init?.body));
+      return json({ results: body.queries.map(() => ({ vulns: [] })) });
+    });
+
+    await root.login('root', PW);
+    expect((await root.req('POST', '/api/admin/tenants', { name: 'Gitco', language: 'es', admin: { username: 'ghad', password: PW } })).status).toBe(201);
+    await admin.login('ghad', PW);
+    expect((await admin.req('POST', '/api/users', { username: 'ghop', password: PW, role: 'operator' })).status).toBe(201);
+    expect((await admin.req('POST', '/api/users', { username: 'ghmem', password: PW, role: 'member' })).status).toBe(201);
+    await operator.login('ghop', PW);
+    await member.login('ghmem', PW);
+
+    expect((await operator.req('POST', '/api/github/connections', { name: 'x', kind: 'pat', token: TOKEN })).status).toBe(403);
+    expect((await member.req('POST', '/api/github/connections', { name: 'x', kind: 'pat', token: TOKEN })).status).toBe(403);
+    expect((await admin.req('POST', '/api/github/connections', { name: 'x', kind: 'pat', token: 'nope' })).status).toBe(400);
+    const bad = await admin.req('POST', '/api/github/connections', { name: 'x', kind: 'pat', token: `github_pat_${'Z9y8'.repeat(15)}` });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toMatch(/invalid or expired credentials/);
+    expect((await admin.req('POST', '/api/github/connections', { name: 'x', kind: 'app', appId: '12', installationId: '34', privateKey: 'not a key' })).status).toBe(400);
+
+    const created = await admin.req('POST', '/api/github/connections', { name: 'Acme GitHub', kind: 'pat', token: TOKEN });
+    expect(created.status).toBe(201);
+    expect(created.body.repositories).toBe(2); // fork and archived skipped
+    expect(JSON.stringify(created.body)).not.toContain(TOKEN);
+    const c = await waitSynced(admin);
+    expect(c).toMatchObject({ name: 'Acme GitHub', kind: 'pat', status: 'ok', repoCount: 2, lastError: null });
+    expect(JSON.stringify((await member.req('GET', '/api/github/connections')).body)).not.toContain(TOKEN);
+    expect(calls.some((x) => x.includes('/repos/acme/fork/'))).toBe(false);
+  });
+
+  it('turns each repository into an asset with its direct dependencies, images, runtimes and alerts', async () => {
+    const repos = (await member.req('GET', '/api/github/repositories')).body.repositories;
+    expect(repos.map((r: any) => r.name)).toEqual(['acme/shop', 'other/x']);
+    const shop = repos[0];
+    expect(shop).toMatchObject({ fullName: 'acme/shop', url: 'https://github.com/acme/shop', language: 'TypeScript', defaultBranch: 'main', dependencies: 4, alerts: { high: 1 } });
+
+    const stack = (await member.req('GET', '/api/tech-stack')).body.stack;
+    const row = (tech: string) => stack.find((s: any) => s.technology === tech);
+    expect(row('express (npm)')).toMatchObject({ category: 'Library (npm)', vendor: 'npm' });
+    expect(row('express (npm)').assets).toEqual([expect.objectContaining({ name: 'acme/shop', version: '4.21.2' })]);
+    expect(row('redis (npm)').assets[0].version).toBe('4.7.0');
+    expect(row('Node.js').assets[0].version).toBe('24.11.1');
+    expect(row('tj-actions/changed-files (GitHub Actions)')).toMatchObject({ category: 'Library (GitHub Actions)' });
+    expect(row('vitest (npm)')).toBeUndefined();
+    expect(row('leftpad (npm)')).toBeUndefined();
+
+    const alerts = (await member.req('GET', `/api/github/repositories/${shop.assetId}/alerts`)).body.alerts;
+    expect(alerts).toEqual([expect.objectContaining({ number: 7, package: 'express', severity: 'high', cveId: 'CVE-2026-1111', fixedIn: '4.22.0', relationship: 'direct' })]);
+
+    const assets = (await member.req('GET', '/api/assets')).body.assets;
+    expect(assets.find((a: any) => a.name === 'acme/shop')).toMatchObject({ type: 'repository', brand: 'GitHub', agent: true });
+    /* Repositories are not inventory agents. */
+    expect((await member.req('GET', '/api/inventory/agents')).body.agents).toEqual([]);
+
+    const { getSqlite } = await import('../db/client');
+    const pkg = getSqlite().prepare(`SELECT l.package FROM stack_item_assets l JOIN user_tech_stack s ON s.id = l.stack_item_id WHERE s.technology = 'express (npm)'`).get() as any;
+    expect(pkg.package).toBe('npm|express|4.21.2');
+  });
+
+  it('keeps a stack row for the Redis server apart from the npm redis client', async () => {
+    const add = await admin.req('POST', '/api/tech-stack', { technology: 'Redis', category: 'Database' });
+    expect(add.status).toBe(201);
+    expect((await operator.req('POST', '/api/github/connections/999/sync')).status).toBe(404);
+    const id = (await admin.req('GET', '/api/github/connections')).body.connections[0].id;
+    expect((await member.req('POST', `/api/github/connections/${id}/sync`)).status).toBe(403);
+    alertsStatus = 403;
+    expect((await operator.req('POST', `/api/github/connections/${id}/sync`)).status).toBe(202);
+    const c = await waitSynced(operator);
+    expect(c.status).toBe('partial');
+    expect(c.lastError).toMatch(/Dependabot alerts not readable on 2 repositories/);
+    const stack = (await member.req('GET', '/api/tech-stack')).body.stack;
+    expect(stack.find((s: any) => s.technology === 'Redis').assets).toEqual([]);
+    expect(stack.find((s: any) => s.technology === 'redis (npm)').assets[0].name).toBe('acme/shop');
+    /* Alerts that could not be read are kept from the last good sync. */
+    const shop = (await member.req('GET', '/api/github/repositories')).body.repositories[0];
+    expect(shop.alerts).toEqual({ high: 1 });
+  });
+
+  it('updates without resending the token, filters by owner, and deletes', async () => {
+    const id = (await admin.req('GET', '/api/github/connections')).body.connections[0].id;
+    expect((await operator.req('PUT', `/api/github/connections/${id}`, { name: 'y' })).status).toBe(403);
+    const up = await admin.req('PUT', `/api/github/connections/${id}`, { name: 'Acme only', owner: 'acme', dependabot: false });
+    expect(up.status).toBe(200);
+    expect(up.body.item).toMatchObject({ name: 'Acme only', owner: 'acme', dependabot: false });
+    expect(up.body.repositories).toBe(1);
+    expect((await admin.req('PUT', `/api/github/connections/${id}`, { name: 'z', owner: 'bad owner!' })).status).toBe(400);
+    expect((await operator.req('DELETE', `/api/github/connections/${id}`)).status).toBe(403);
+    expect((await admin.req('DELETE', `/api/github/connections/${id}`)).status).toBe(200);
+    expect((await admin.req('GET', '/api/github/connections')).body.connections).toEqual([]);
+
+    const { setGithubTransport } = await import('../services/github/client');
+    const { setOsvTransport } = await import('../services/vuln/osv');
+    setGithubTransport(null);
+    setOsvTransport(null);
+  });
+});

@@ -152,13 +152,39 @@ export interface TechMatcher {
   patterns: RegExp[];
   /* Base product name, used for the "named in the title" boost. */
   titlePattern: RegExp | null;
+  /* When set, the article must also contain this (library context). */
+  requires?: RegExp;
+}
+
+/* Repository dependencies (GitHub integration) are stack rows with a
+   "Library (npm)" style category. Package names are often ordinary words
+   ("express", "request", "glob"), so a library only matches an article that
+   also speaks about packages or its ecosystem. */
+const LIBRARY_CONTEXT = '(?:npm|node\\.?js|javascript|typescript|pypi|pip|python|golang|go modules?|composer|packagist|php|crates?(?:\\.io)?|rust|rubygems?|gems?|ruby|maven|java|nuget|\\.net|github actions?|workflows?|packages?|library|libraries|modules?|dependenc(?:y|ies)|sdk|supply[- ]chain|ghsa-[a-z0-9-]+)';
+const LIBRARY_CATEGORY = /^Library \(/;
+
+function libraryMatcher(name: string): TechMatcher {
+  const terms = new Set<string>();
+  const n = name.trim();
+  /* Maven "group:artifact" → the artifact; Go "github.com/org/mod" → the
+     path and its last segment; npm "@scope/pkg" as written. */
+  const artifact = n.includes(':') ? n.split(':').pop()! : n;
+  terms.add(artifact);
+  if (artifact.includes('/') && !artifact.startsWith('@')) {
+    const last = artifact.split('/').filter(Boolean).pop() ?? '';
+    if (keyOf(last).length >= 5) terms.add(last);
+  }
+  const patterns = Array.from(terms)
+    .filter((t) => keyOf(t).length >= 3)
+    .map((t) => wordPattern(escapeRe(t)));
+  return { patterns, titlePattern: patterns[0] ?? null, requires: wordPattern(LIBRARY_CONTEXT) };
 }
 
 /**
  * Builds the patterns that identify one stack item in article text.
  * Exported for tests.
  */
-export function buildMatcher(item: Pick<TechStackItem, 'technology'>): TechMatcher {
+export function buildMatcher(item: Pick<TechStackItem, 'technology'> & { category?: string | null }): TechMatcher {
   const full = item.technology.trim();
   const key = keyOf(full);
   const base = baseName(full).toLowerCase();
@@ -169,6 +195,7 @@ export function buildMatcher(item: Pick<TechStackItem, 'technology'>): TechMatch
     const patterns = ambiguous.map(wordPattern);
     return { patterns, titlePattern: patterns.length ? patterns[0] : null };
   }
+  if (item.category && LIBRARY_CATEGORY.test(item.category)) return libraryMatcher(full.replace(/\s*\([^)]*\)\s*$/, ''));
 
   const terms = new Set<string>();
   const aliases = ALIASES[key] ?? ALIASES[baseKey];
@@ -226,6 +253,7 @@ function matchVersion(userVersion: string, content: string): boolean {
 }
 
 function calculateMatchScore(article: Article, content: string, techItem: TechStackItem, matcher: TechMatcher): number {
+  if (matcher.requires && !matcher.requires.test(content)) return 0;
   let keywordMatches = 0;
   for (const p of matcher.patterns) if (p.test(content)) keywordMatches++;
   if (keywordMatches === 0) return 0;

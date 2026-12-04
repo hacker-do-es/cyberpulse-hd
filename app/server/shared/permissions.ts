@@ -8,7 +8,7 @@
                  reads the audit log; cannot manage companies, feeds or users.
    Company roles:
      admin       everything inside the company: users and integrations
-                 (channels, AI provider, LinkedIn).
+                 (channels, AI provider, LinkedIn, GitHub).
      operator    day-to-day work: any change to the stack and the assets,
                  inventory agent tokens (to add reporting hosts), running
                  existing channels, generating content and proposing
@@ -43,6 +43,7 @@ export const PERMISSIONS = [
   'content.generate',        // AI generation, digests, propose LinkedIn posts
   'linkedin.connect',        // connect a LinkedIn account (an integration)
   'linkedin.approve',        // approve / reject / publish LinkedIn posts
+  'integrations.github',     // connect GitHub (token or app)
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -52,7 +53,7 @@ const OPERATOR: Permission[] = [
 
 const ADMIN: Permission[] = [
   ...OPERATOR, 'channels.manage', 'settings.manage', 'users.manage',
-  'linkedin.connect', 'linkedin.approve',
+  'linkedin.connect', 'linkedin.approve', 'integrations.github',
 ];
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {

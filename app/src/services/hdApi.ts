@@ -44,7 +44,7 @@ export type Permission =
   | 'platform.tenants' | 'platform.feeds' | 'platform.logs' | 'platform.switchTenant' | 'platform.users'
   | 'inventory.read' | 'inventory.write' | 'channels.read' | 'channels.run' | 'channels.manage'
   | 'settings.manage' | 'agents.tokens' | 'users.manage' | 'content.generate'
-  | 'linkedin.connect' | 'linkedin.approve';
+  | 'linkedin.connect' | 'linkedin.approve' | 'integrations.github';
 
 export interface Me {
   user: { id: number; username: string; displayName: string | null; role: Role; totpEnabled: boolean };
@@ -99,7 +99,7 @@ export interface ImportSummary {
 /*  Assets                                                             */
 /* ------------------------------------------------------------------ */
 
-export const ASSET_TYPES = ['server', 'workstation', 'laptop', 'network', 'firewall', 'cloud', 'saas', 'application', 'database', 'mobile', 'iot', 'identity', 'monitoring', 'cicd', 'automation', 'siem', 'vpn', 'dns', 'proxy', 'security', 'container', 'other'] as const;
+export const ASSET_TYPES = ['server', 'workstation', 'laptop', 'network', 'firewall', 'cloud', 'saas', 'application', 'database', 'mobile', 'iot', 'identity', 'monitoring', 'cicd', 'automation', 'siem', 'vpn', 'dns', 'proxy', 'security', 'container', 'repository', 'other'] as const;
 export type AssetType = (typeof ASSET_TYPES)[number];
 export const ASSET_CRITICALITIES = ['high', 'medium', 'low'] as const;
 
@@ -554,4 +554,82 @@ export const inventoryApi = {
   createToken: (name: string, expiresInDays: number) =>
     call<{ token: string; item: InventoryToken }>('POST', '/api/inventory/tokens', { name, expiresInDays }),
   revokeToken: (id: number) => call<{ success: true }>('DELETE', `/api/inventory/tokens/${id}`),
+};
+
+/* ------------------------------------------------------------------ */
+/*  GitHub                                                             */
+/* ------------------------------------------------------------------ */
+
+export type GithubKind = 'pat' | 'app';
+
+export interface GithubConnection {
+  id: number;
+  name: string;
+  kind: GithubKind;
+  owner: string | null;
+  appId: string | null;
+  installationId: string | null;
+  includeForks: boolean;
+  includeArchived: boolean;
+  dependabot: boolean;
+  status: 'never' | 'ok' | 'partial' | 'error';
+  lastSyncAt: string | null;
+  lastError: string | null;
+  repoCount: number;
+  syncing: boolean;
+  createdAt: string | null;
+}
+
+export interface GithubConnectionInput {
+  name: string;
+  kind: GithubKind;
+  owner?: string;
+  /* Empty on edit = keep the stored secret. */
+  token?: string;
+  appId?: string;
+  installationId?: string;
+  privateKey?: string;
+  includeForks: boolean;
+  includeArchived: boolean;
+  dependabot: boolean;
+}
+
+export interface GithubRepository {
+  assetId: number;
+  name: string;
+  fullName: string | null;
+  url: string | null;
+  language: string | null;
+  defaultBranch: string | null;
+  criticality: 'low' | 'medium' | 'high';
+  lastSyncAt: string | null;
+  dependencies: number;
+  alerts: Partial<Record<'critical' | 'high' | 'medium' | 'low' | 'unknown', number>>;
+}
+
+export interface GithubAlert {
+  id: number;
+  number: number;
+  ghsaId: string | null;
+  cveId: string | null;
+  ecosystem: string | null;
+  package: string | null;
+  manifest: string | null;
+  severity: string | null;
+  relationship: string | null;
+  summary: string | null;
+  vulnerableRange: string | null;
+  fixedIn: string | null;
+  url: string | null;
+  openedAt: string | null;
+}
+
+export const githubApi = {
+  connections: () => call<{ connections: GithubConnection[] }>('GET', '/api/github/connections').then((r) => r.connections),
+  create: (v: GithubConnectionInput) => call<{ item: GithubConnection; repositories: number }>('POST', '/api/github/connections', v),
+  update: (id: number, v: GithubConnectionInput) => call<{ item: GithubConnection; repositories: number }>('PUT', `/api/github/connections/${id}`, v),
+  remove: (id: number) => call<{ success: true }>('DELETE', `/api/github/connections/${id}`),
+  sync: (id: number) => call<{ started: true }>('POST', `/api/github/connections/${id}/sync`),
+  repositories: () => call<{ repositories: GithubRepository[] }>('GET', '/api/github/repositories').then((r) => r.repositories),
+  alerts: (assetId: number) => call<{ alerts: GithubAlert[] }>('GET', `/api/github/repositories/${assetId}/alerts`).then((r) => r.alerts),
 };

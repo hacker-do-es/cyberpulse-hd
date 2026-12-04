@@ -17,10 +17,14 @@ const QUERYBATCH = 'https://api.osv.dev/v1/querybatch';
 const BATCH = 500;
 const TIMEOUT_MS = 30_000;
 
-/* Ecosystems whose OSV ids embed the CVE id (DEBIAN-CVE-…, UBUNTU-CVE-…,
-   ALPINE-CVE-…), so no per-vulnerability lookups are needed. */
+/* Packages OSV can judge: distro packages (ids embed the CVE id:
+   DEBIAN-CVE-…, UBUNTU-CVE-…, ALPINE-CVE-…) and the language ecosystems
+   of repository dependencies (GHSA-… advisories, resolved to their CVE
+   aliases below). */
+const OSV_ECOSYSTEMS = /^(Debian:|Ubuntu:|Alpine:|(npm|PyPI|Go|Packagist|crates\.io|RubyGems|Maven|NuGet|GitHub Actions)\|)/;
+
 export function osvSupported(pkg: string | null | undefined): boolean {
-  return !!pkg && /^(Debian:|Ubuntu:|Alpine:)/.test(pkg);
+  return !!pkg && OSV_ECOSYSTEMS.test(pkg);
 }
 
 export function splitPackage(pkg: string): { ecosystem: string; name: string; version: string } | null {
@@ -143,7 +147,7 @@ export async function runOsvJob(assetId?: number): Promise<void> {
     do {
       again = false;
       const n = await refreshOsv(target);
-      if (n) console.log(`[OSV] checked ${n} distro package(s)`);
+      if (n) console.log(`[OSV] checked ${n} package(s)`);
       target = undefined;
     } while (again);
   } catch (err) {

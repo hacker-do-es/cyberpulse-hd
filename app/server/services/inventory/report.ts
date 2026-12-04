@@ -215,8 +215,15 @@ function mapPackages(packages: ParsedReport['packages'], os: ParsedReport['os'],
 }
 
 function mapImage(ref: string, label: string, put: (m: MappedTech) => void): void {
+  const m = mapImageRef(ref, label);
+  if (m) put(m);
+}
+
+/* The catalog technology an image reference ships ("node:24.1-alpine" →
+   Node.js 24.1), or null for images outside the catalog. */
+export function mapImageRef(ref: string, label = ''): MappedTech | null {
   const e = catalogFor('image', imageName(ref));
-  if (e) put({ entry: e, version: imageVersion(ref, label), package: null });
+  return e ? { entry: e, version: imageVersion(ref, label), package: null } : null;
 }
 
 /* A container: the application its image ships, plus the packages inside
