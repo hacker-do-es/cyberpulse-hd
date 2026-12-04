@@ -105,6 +105,9 @@ export function apiRouter(appVersion: string): express.Router {
   api.post('/github/connections/:id/sync', ...tenantCan('inventory.write'), writeLimiter, handle(githubController.sync));
   api.get('/github/repositories', ...tenantCan('inventory.read'), handle(githubController.repositories));
   api.get('/github/repositories/:assetId/alerts', ...tenantCan('inventory.read'), handle(githubController.alerts));
+  api.post('/github/repositories/:assetId/ignore', ...tenantCan('inventory.write'), writeLimiter, handle(githubController.ignore));
+  api.get('/github/ignored', ...tenantCan('inventory.read'), handle(githubController.ignored));
+  api.delete('/github/ignored/:id', ...tenantCan('inventory.write'), writeLimiter, handle(githubController.restore));
 
   /* Company: settings and AI provider */
   api.get('/tenant/settings', ...tenantCan('settings.manage'), handle(tenantSettingsController.get));

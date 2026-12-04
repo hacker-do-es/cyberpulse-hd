@@ -535,3 +535,14 @@ export const githubAlerts = sqliteTable('github_alerts', {
 ]);
 
 export type GithubAlertRow = typeof githubAlerts.$inferSelect;
+
+/* Repositories a company chose to ignore: removed from its inventory and
+   skipped by every later sync until restored. */
+export const githubIgnoredRepos = sqliteTable('github_ignored_repos', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: integer('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  /* "owner/name", lowercase. */
+  fullName: text('full_name').notNull(),
+  createdBy: integer('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: text('created_at').default(now),
+}, (t) => [uniqueIndex('idx_github_ignored_tenant_repo').on(t.tenantId, t.fullName)]);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, ExternalLink, Github, KeyRound, Pencil, Plus, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, EyeOff, ExternalLink, Github, KeyRound, Pencil, Plus, RefreshCw, RotateCcw, ShieldAlert, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -167,7 +167,13 @@ function ConnectionDialog({ editing, onClose, onSaved }: { editing: GithubConnec
             </>
           )}
 
-          <Field label={tr('Owner (optional)')} htmlFor="gh-owner" hint={tr('Only repositories of this organization or user. Empty: every repository the credentials can read.')}>
+          <Field
+            label={v.kind === 'pat' ? tr('Owner (organization or user)') : tr('Owner (optional)')}
+            htmlFor="gh-owner"
+            hint={v.kind === 'pat'
+              ? tr('The organization or user whose repositories to read. Required: a token can also read every public repository on GitHub.')
+              : tr('Only repositories of this organization or user. Empty: every repository the app installation can read.')}
+          >
             <Input id="gh-owner" value={v.owner} onChange={(e) => setV({ ...v, owner: e.target.value })} className={`${inputCls} font-jetbrains`} maxLength={39} placeholder="hacker-do-es" />
           </Field>
 
@@ -180,7 +186,7 @@ function ConnectionDialog({ editing, onClose, onSaved }: { editing: GithubConnec
         </form>
         <DialogFooter className="gap-2">
           <Button variant="outline" className="border-border-default bg-transparent text-text-secondary" onClick={onClose}>{tr('Cancel')}</Button>
-          <Button onClick={() => void save()} disabled={busy || !v.name.trim()}>{busy ? tr('Checking with GitHub…') : isNew ? tr('Connect') : tr('Save')}</Button>
+          <Button onClick={() => void save()} disabled={busy || !v.name.trim() || (v.kind === 'pat' && !v.owner?.trim())}>{busy ? tr('Checking with GitHub…') : isNew ? tr('Connect') : tr('Save')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -194,7 +200,7 @@ function AlertsRow({ repo }: { repo: GithubRepository }) {
   }, [repo.assetId]);
   return (
     <tr className="bg-bg-elevated/30">
-      <td colSpan={5} className="px-3 py-3">
+      <td colSpan={6} className="px-3 py-3">
         {alerts === null ? (
           <p className="text-xs text-text-tertiary">{tr('Loading…')}</p>
         ) : alerts.length === 0 ? (
@@ -236,13 +242,16 @@ export default function GithubTab() {
   const [editing, setEditing] = useState<GithubConnection | 'new' | null>(null);
   const [removing, setRemoving] = useState<GithubConnection | null>(null);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  const [ignored, setIgnored] = useState<Array<{ id: number; fullName: string }>>([]);
+  const [ignoring, setIgnoring] = useState<GithubRepository | null>(null);
   const poll = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [c, r] = await Promise.all([githubApi.connections(), githubApi.repositories()]);
+      const [c, r, ig] = await Promise.all([githubApi.connections(), githubApi.repositories(), githubApi.ignored()]);
       setConnections(c);
       setRepos(r);
+      setIgnored(ig);
       /* While a sync runs, look again in a few seconds. */
       if (poll.current) clearTimeout(poll.current);
       if (c.some((x) => x.syncing)) poll.current = setTimeout(() => void load(), 4000);
@@ -275,6 +284,27 @@ export default function GithubTab() {
       await githubApi.remove(c.id);
       toast.success(tr('Connection deleted'));
       setRemoving(null);
+      await load();
+    } catch (err) {
+      notifyError(err);
+    }
+  };
+
+  const ignore = async (r: GithubRepository) => {
+    try {
+      await githubApi.ignore(r.assetId);
+      toast.success(tr('{name} ignored', { name: r.name }));
+      setIgnoring(null);
+      await load();
+    } catch (err) {
+      notifyError(err);
+    }
+  };
+
+  const restore = async (id: number, name: string) => {
+    try {
+      await githubApi.restore(id);
+      toast.success(tr('{name} will be read again on the next sync', { name }));
       await load();
     } catch (err) {
       notifyError(err);
@@ -385,6 +415,7 @@ export default function GithubTab() {
                   <th className="px-3 py-2 font-medium">{tr('Technologies')}</th>
                   <th className="px-3 py-2 font-medium">{tr('Dependabot')}</th>
                   <th className="px-3 py-2 font-medium">{tr('Last sync')}</th>
+                  {canSync && <th className="px-3 py-2 w-10"><span className="sr-only">{tr('Actions')}</span></th>}
                 </tr>
               </thead>
               <tbody>
@@ -414,6 +445,13 @@ export default function GithubTab() {
                         )}
                       </td>
                       <td className="px-3 py-2 text-xs text-text-secondary whitespace-nowrap" title={last?.toLocaleString() ?? ''}>{last ? timeAgo(last) : '—'}</td>
+                      {canSync && (
+                        <td className="px-3 py-2 text-right">
+                          <button onClick={() => setIgnoring(r)} className="p-1.5 rounded text-text-tertiary hover:text-critical hover:bg-critical/10 cursor-pointer" aria-label={tr('Ignore {name}', { name: r.name })} title={tr('Ignore')}>
+                            <EyeOff size={14} />
+                          </button>
+                        </td>
+                      )}
                     </tr>,
                     open ? <AlertsRow key={`a-${r.assetId}`} repo={r} /> : null,
                   ];
@@ -422,12 +460,44 @@ export default function GithubTab() {
             </table>
           </div>
         )}
+        {ignored.length > 0 && (
+          <div className="mt-4 rounded-md border border-border-default bg-bg-elevated/40 p-3">
+            <p className="text-xs font-medium text-text-secondary mb-2">{tr('Ignored repositories ({n}): never read again until restored.', { n: ignored.length })}</p>
+            <ul className="flex flex-wrap gap-2">
+              {ignored.map((i) => (
+                <li key={i.id} className="flex items-center gap-1 rounded border border-border-default px-2 py-1 text-xs font-jetbrains text-text-tertiary">
+                  {i.fullName}
+                  {canSync && (
+                    <button onClick={() => void restore(i.id, i.fullName)} className="ml-1 p-0.5 rounded hover:text-accent cursor-pointer" aria-label={tr('Restore {name}', { name: i.fullName })} title={tr('Restore')}>
+                      <RotateCcw size={12} />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <p className="mt-3 text-[11px] text-text-tertiary">
           {tr('Repositories are also listed in Assets (type "Code repository"), where you can set their criticality and environment; their dependencies appear in Technologies as "name (ecosystem)".')}
         </p>
       </Panel>
 
       <ConnectionDialog editing={editing} onClose={() => setEditing(null)} onSaved={() => void load()} />
+
+      <Dialog open={ignoring !== null} onOpenChange={(o) => { if (!o) setIgnoring(null); }}>
+        <DialogContent className="bg-bg-card border-border-default text-text-primary sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-rajdhani text-xl">{tr('Ignore repository')}</DialogTitle>
+            <DialogDescription className="text-text-secondary text-sm">
+              {tr('{name} is removed from the inventory with its technologies and alerts, and later syncs skip it. You can restore it from the list of ignored repositories.', { name: ignoring?.name ?? '' })}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" className="border-border-default bg-transparent text-text-secondary" onClick={() => setIgnoring(null)}>{tr('Cancel')}</Button>
+            <Button className="bg-critical hover:bg-critical/90" onClick={() => ignoring && void ignore(ignoring)}>{tr('Ignore')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={removing !== null} onOpenChange={(o) => { if (!o) setRemoving(null); }}>
         <DialogContent className="bg-bg-card border-border-default text-text-primary sm:max-w-md">

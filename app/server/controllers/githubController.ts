@@ -6,7 +6,7 @@ import { badRequest, conflict, HttpError, idParam, notFound, optStr, str, tenant
 import { githubRepository, type GithubConnectionValues } from '../repositories/githubRepository';
 import { GithubClient, GithubError, type GithubAuth } from '../services/github/client';
 import { audit } from '../services/logs/logStore';
-import { authOf, isSyncing, listRepositories, syncGithubConnection } from '../useCases/syncGithub';
+import { authOf, ignoreRepository, isSyncing, listRepositories, syncGithubConnection } from '../useCases/syncGithub';
 
 const MAX_CONNECTIONS = 10;
 /* Classic (ghp_) and fine-grained (github_pat_) tokens. */
@@ -47,6 +47,10 @@ function parseBody(body: any, existing?: GithubConnectionRow): { values: Partial
   if (kind !== 'pat' && kind !== 'app') throw badRequest('kind must be "pat" or "app"');
   const owner = optStr(body?.owner, 39);
   if (owner && !OWNER_RE.test(owner)) throw badRequest('Owner must be a GitHub user or organization name');
+  /* A fine-grained token can also read every public repository on GitHub,
+     so "all repositories the token sees" would pull in public repositories
+     of the user's other organizations. Tokens must name their owner. */
+  if (kind === 'pat' && !owner) throw badRequest('Owner is required for access tokens (the organization or user whose repositories to read)');
   const values: Partial<GithubConnectionValues> = {
     name,
     kind,
@@ -145,7 +149,9 @@ export const githubController = {
     const repos = await check(auth ?? authOf(existing), { ...existing, ...values });
     const row = githubRepository.update(existing.id, tid, values)!;
     audit({ action: 'github.connection.update', detail: `${row.name}${auth ? ' (new credentials)' : ''} repos=${repos}`, tenantId: tid, userId: req.auth?.user.id ?? null, username: req.auth?.user.username ?? null, ip: req.ip ?? null });
-    res.json({ item: item(row), repositories: repos });
+    /* Re-read with the new settings (and drop repositories now out of scope). */
+    if (!isSyncing(row.id)) startSync(req, row, 'update');
+    res.json({ item: { ...item(row), syncing: true }, repositories: repos });
   },
 
   remove(req: express.Request, res: express.Response) {
@@ -179,6 +185,29 @@ export const githubController = {
         alerts,
       })),
     });
+  },
+
+  /* Delete a repository from the inventory and skip it from now on. */
+  ignore(req: express.Request, res: express.Response) {
+    const tid = tenantOf(req);
+    const asset = githubRepository.repositoryAsset(tid, Number(req.params.assetId));
+    if (!asset) throw notFound('Repository not found');
+    const fullName = ignoreRepository(tid, asset, req.auth?.user.id ?? null);
+    audit({ action: 'github.repository.ignore', detail: fullName, tenantId: tid, userId: req.auth?.user.id ?? null, username: req.auth?.user.username ?? null, ip: req.ip ?? null });
+    res.json({ success: true, fullName });
+  },
+
+  ignored(req: express.Request, res: express.Response) {
+    res.json({ ignored: githubRepository.ignored(tenantOf(req)).map((r) => ({ id: r.id, fullName: r.fullName, createdAt: r.createdAt })) });
+  },
+
+  /* It comes back on the next sync. */
+  restore(req: express.Request, res: express.Response) {
+    const tid = tenantOf(req);
+    const name = githubRepository.unignore(idParam(req), tid);
+    if (!name) throw notFound('Repository not found');
+    audit({ action: 'github.repository.restore', detail: name, tenantId: tid, userId: req.auth?.user.id ?? null, username: req.auth?.user.username ?? null, ip: req.ip ?? null });
+    res.json({ success: true });
   },
 
   alerts(req: express.Request, res: express.Response) {

@@ -391,6 +391,9 @@ export async function syncGithubConnection(id: number): Promise<SyncSummary | nu
       githubRepository.saveSync(id, { status: 'error', lastError: error, repoCount: conn.repoCount });
       return { status: 'error', repos: 0, failed: 0, technologies: 0, alerts: 0, dependabotUnavailable: 0, error, results: [] };
     }
+    /* Repositories the company chose to ignore are never read. */
+    const ignored = githubRepository.ignoredNames(conn.tenantId);
+    repos = repos.filter((r) => !ignored.has(r.full_name.toLowerCase()));
     const results = await pool(repos, 3, async (repo): Promise<RepoSyncResult> => {
       try {
         const files = await readRepositoryFiles(client, repo);
@@ -409,6 +412,7 @@ export async function syncGithubConnection(id: number): Promise<SyncSummary | nu
     const status = failed.length === repos.length && repos.length ? 'error' : notes.length ? 'partial' : 'ok';
     const error = notes.length ? notes.join('; ').slice(0, 500) : null;
     githubRepository.saveSync(id, { status, lastError: error, repoCount: repos.length });
+    pruneRepositories(conn.tenantId);
     /* Exact dependency versions are checked against OSV in the background. */
     setImmediate(() => void runOsvJob());
     return {
@@ -424,6 +428,44 @@ export async function syncGithubConnection(id: number): Promise<SyncSummary | nu
   } finally {
     running.delete(id);
   }
+}
+
+/* Repository assets whose owner no connection of the company covers any
+   more (owner changed, connection narrowed), and library rows nothing uses.
+   Skipped while some connection has no owner (a GitHub App installation
+   without one): its scope cannot be told from the repository name. */
+export function pruneRepositories(tenantId: number): { assets: number; libraries: number } {
+  const db = getDb();
+  const conns = githubRepository.list(tenantId);
+  let removedAssets = 0;
+  if (conns.length && conns.every((c) => c.owner)) {
+    const owners = new Set(conns.map((c) => c.owner!.toLowerCase()));
+    const repos = db.select({ id: assets.id, model: assets.model }).from(assets)
+      .where(and(eq(assets.tenantId, tenantId), eq(assets.type, 'repository'), sql`${assets.agentId} LIKE 'github:%'`)).all();
+    for (const r of repos) {
+      const owner = (r.model ?? '').split('/')[0].toLowerCase();
+      if (owner && !owners.has(owner)) {
+        db.delete(assets).where(eq(assets.id, r.id)).run();
+        removedAssets++;
+      }
+    }
+  }
+  const libraries = db.delete(techStack).where(and(
+    eq(techStack.tenantId, tenantId),
+    sql`${techStack.category} LIKE 'Library (%'`,
+    sql`NOT EXISTS (SELECT 1 FROM ${stackItemAssets} WHERE ${stackItemAssets.stackItemId} = ${techStack.id})`,
+  )).run().changes;
+  return { assets: removedAssets, libraries };
+}
+
+/* Removes a repository asset (links and alerts go with it) and keeps it
+   out of later syncs. */
+export function ignoreRepository(tenantId: number, asset: { id: number; model: string | null; name: string }, userId: number | null): string {
+  const fullName = (asset.model || asset.name).toLowerCase();
+  githubRepository.ignore(tenantId, fullName, userId);
+  getDb().delete(assets).where(and(eq(assets.id, asset.id), eq(assets.tenantId, tenantId))).run();
+  pruneRepositories(tenantId);
+  return fullName;
 }
 
 /* Daily: every connection, one after the other. */

@@ -632,4 +632,7 @@ export const githubApi = {
   sync: (id: number) => call<{ started: true }>('POST', `/api/github/connections/${id}/sync`),
   repositories: () => call<{ repositories: GithubRepository[] }>('GET', '/api/github/repositories').then((r) => r.repositories),
   alerts: (assetId: number) => call<{ alerts: GithubAlert[] }>('GET', `/api/github/repositories/${assetId}/alerts`).then((r) => r.alerts),
+  ignore: (assetId: number) => call<{ success: true; fullName: string }>('POST', `/api/github/repositories/${assetId}/ignore`),
+  ignored: () => call<{ ignored: Array<{ id: number; fullName: string; createdAt: string | null }> }>('GET', '/api/github/ignored').then((r) => r.ignored),
+  restore: (id: number) => call<{ success: true }>('DELETE', `/api/github/ignored/${id}`),
 };

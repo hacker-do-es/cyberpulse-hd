@@ -8,6 +8,8 @@ import { importAssets } from '../useCases/importAssets';
 import { stackRepository } from '../repositories/stackRepository';
 import { defaultMergedValues, findDuplicates, FIELDS, loadMerge, mergeAssets } from '../useCases/mergeAssets';
 import { audit } from '../services/logs/logStore';
+import { githubRepository } from '../repositories/githubRepository';
+import { ignoreRepository } from '../useCases/syncGithub';
 
 function csvDownload(res: express.Response, filename: string, body: string) {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -192,7 +194,16 @@ export const assetController = {
   },
 
   remove(req: express.Request, res: express.Response) {
-    if (!assetRepository.delete(idParam(req), tenantOf(req))) throw notFound('Asset not found');
+    const tid = tenantOf(req);
+    /* A GitHub repository deleted here would come back on the next sync:
+       deleting it means ignoring it. */
+    const repo = githubRepository.repositoryAsset(tid, idParam(req));
+    if (repo) {
+      const fullName = ignoreRepository(tid, repo, req.auth?.user.id ?? null);
+      audit({ action: 'github.repository.ignore', detail: `${fullName} (deleted in Assets)`, tenantId: tid, userId: req.auth?.user.id ?? null, username: req.auth?.user.username ?? null, ip: req.ip ?? null });
+      return res.json({ success: true });
+    }
+    if (!assetRepository.delete(idParam(req), tid)) throw notFound('Asset not found');
     res.json({ success: true });
   },
 };

@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { getDb } from '../db/client';
-import { assets, githubAlerts, githubConnections, stackItemAssets, type GithubAlertRow, type GithubConnectionRow } from '../db/schema';
+import { assets, githubAlerts, githubConnections, githubIgnoredRepos, stackItemAssets, type GithubAlertRow, type GithubConnectionRow } from '../db/schema';
 
 export type GithubConnectionValues = Omit<typeof githubConnections.$inferInsert, 'id' | 'createdAt' | 'updatedAt'>;
 
@@ -66,6 +66,34 @@ export const githubRepository = {
       alerts.set(r.assetId, m);
     }
     return rows.map((a) => ({ asset: a, dependencies: deps.get(a.id) ?? 0, alerts: alerts.get(a.id) ?? {} }));
+  },
+
+  ignored(tenantId: number) {
+    return getDb().select().from(githubIgnoredRepos)
+      .where(eq(githubIgnoredRepos.tenantId, tenantId))
+      .orderBy(githubIgnoredRepos.fullName).all();
+  },
+
+  ignoredNames(tenantId: number): Set<string> {
+    return new Set(this.ignored(tenantId).map((r) => r.fullName));
+  },
+
+  ignore(tenantId: number, fullName: string, userId: number | null): void {
+    getDb().insert(githubIgnoredRepos).values({ tenantId, fullName: fullName.toLowerCase(), createdBy: userId })
+      .onConflictDoNothing().run();
+  },
+
+  unignore(id: number, tenantId: number): string | null {
+    const row = getDb().delete(githubIgnoredRepos)
+      .where(and(eq(githubIgnoredRepos.id, id), eq(githubIgnoredRepos.tenantId, tenantId))).returning().get();
+    return row?.fullName ?? null;
+  },
+
+  /* A repository asset this integration keeps (not a hand-made one). */
+  repositoryAsset(tenantId: number, assetId: number) {
+    return getDb().select().from(assets)
+      .where(and(eq(assets.id, assetId), eq(assets.tenantId, tenantId), eq(assets.type, 'repository'), sql`${assets.agentId} LIKE 'github:%'`))
+      .get();
   },
 
   alerts(tenantId: number, assetId: number): GithubAlertRow[] {

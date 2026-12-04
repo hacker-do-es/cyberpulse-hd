@@ -1759,6 +1759,7 @@ describe('GitHub integration', () => {
     b3: 'FROM node:24.11.1-alpine\n',
     b4: 'jobs:\n  b:\n    steps:\n      - uses: tj-actions/changed-files@v45.0.1\n',
     b5: JSON.stringify({ dependencies: { leftpad: '1.0.0' } }),
+    b6: JSON.stringify({ dependencies: { 'only-in-x': '2.0.0', express: '4.21.2' } }),
   };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -1766,10 +1767,10 @@ describe('GitHub integration', () => {
     const u = new URL(url);
     calls.push(`${init?.method ?? 'GET'} ${u.pathname}${u.search}`);
     if ((init?.headers as Record<string, string>)?.Authorization !== `Bearer ${TOKEN}`) return json({ message: 'Bad credentials' }, 401);
-    if (u.pathname === '/user/repos') {
-      return json([repo(101, 'acme/shop'), repo(102, 'acme/fork', { fork: true }), repo(103, 'acme/old', { archived: true }), repo(104, 'other/x')]);
-    }
-    if (u.pathname === '/orgs/acme/repos') return json([repo(101, 'acme/shop')]);
+    /* What the token sees through /user/repos includes other owners' public repositories. */
+    if (u.pathname === '/user/repos') return json([repo(101, 'acme/shop'), repo(104, 'other/x'), repo(105, 'someone/public')]);
+    if (u.pathname === '/orgs/acme/repos') return json([repo(101, 'acme/shop'), repo(102, 'acme/fork', { fork: true }), repo(103, 'acme/old', { archived: true })]);
+    if (u.pathname === '/orgs/other/repos') return json({ message: 'Not Found' }, 404);
     if (u.pathname === '/repos/acme/shop/git/trees/main') {
       return json({ tree: [
         { path: 'package.json', type: 'blob', sha: 'b1', size: 100 },
@@ -1780,8 +1781,8 @@ describe('GitHub integration', () => {
         { path: 'src', type: 'tree', sha: 't1' },
       ] });
     }
-    if (u.pathname === '/repos/other/x/git/trees/main') return json({ message: 'Git Repository is empty.' }, 409);
-    const blob = u.pathname.match(/^\/repos\/acme\/shop\/git\/blobs\/(\w+)$/);
+    if (u.pathname === '/repos/other/x/git/trees/main') return json({ tree: [{ path: 'package.json', type: 'blob', sha: 'b6', size: 50 }] });
+    const blob = u.pathname.match(/^\/repos\/[^/]+\/[^/]+\/git\/blobs\/(\w+)$/);
     if (blob) return new Response(blobs[blob[1]], { status: 200 });
     if (/^\/repos\/[^/]+\/[^/]+\/dependabot\/alerts$/.test(u.pathname)) {
       if (alertsStatus !== 200) return json({ message: 'Resource not accessible by personal access token' }, alertsStatus);
@@ -1795,16 +1796,17 @@ describe('GitHub integration', () => {
     return json({ message: 'Not Found' }, 404);
   }
 
-  async function waitSynced(client: Client) {
+  async function waitSynced(client: Client, name?: string) {
     for (let i = 0; i < 100; i++) {
-      const c = (await client.req('GET', '/api/github/connections')).body.connections[0];
-      if (c && !c.syncing && c.status !== 'never') return c;
+      const list = (await client.req('GET', '/api/github/connections')).body.connections;
+      const c = name ? list.find((x: any) => x.name === name) : list[0];
+      if (c && !c.syncing && c.status !== 'never' && list.every((x: any) => !x.syncing)) return c;
       await new Promise((r) => setTimeout(r, 30));
     }
     throw new Error('sync did not finish');
   }
 
-  it('lets only admins connect GitHub, checks the token first and never returns it', async () => {
+  it('lets only admins connect GitHub, requires an owner for tokens, checks the token first and never returns it', async () => {
     const { setGithubTransport } = await import('../services/github/client');
     const { setOsvTransport } = await import('../services/vuln/osv');
     setGithubTransport(transport);
@@ -1822,27 +1824,31 @@ describe('GitHub integration', () => {
     await operator.login('ghop', PW);
     await member.login('ghmem', PW);
 
-    expect((await operator.req('POST', '/api/github/connections', { name: 'x', kind: 'pat', token: TOKEN })).status).toBe(403);
-    expect((await member.req('POST', '/api/github/connections', { name: 'x', kind: 'pat', token: TOKEN })).status).toBe(403);
-    expect((await admin.req('POST', '/api/github/connections', { name: 'x', kind: 'pat', token: 'nope' })).status).toBe(400);
-    const bad = await admin.req('POST', '/api/github/connections', { name: 'x', kind: 'pat', token: `github_pat_${'Z9y8'.repeat(15)}` });
+    const body = { name: 'Acme GitHub', kind: 'pat', token: TOKEN, owner: 'acme' };
+    expect((await operator.req('POST', '/api/github/connections', body)).status).toBe(403);
+    expect((await member.req('POST', '/api/github/connections', body)).status).toBe(403);
+    expect((await admin.req('POST', '/api/github/connections', { ...body, token: 'nope' })).status).toBe(400);
+    const noOwner = await admin.req('POST', '/api/github/connections', { ...body, owner: '' });
+    expect(noOwner.status).toBe(400);
+    expect(noOwner.body.error).toMatch(/Owner is required/);
+    const bad = await admin.req('POST', '/api/github/connections', { ...body, token: `github_pat_${'Z9y8'.repeat(15)}` });
     expect(bad.status).toBe(400);
     expect(bad.body.error).toMatch(/invalid or expired credentials/);
     expect((await admin.req('POST', '/api/github/connections', { name: 'x', kind: 'app', appId: '12', installationId: '34', privateKey: 'not a key' })).status).toBe(400);
 
-    const created = await admin.req('POST', '/api/github/connections', { name: 'Acme GitHub', kind: 'pat', token: TOKEN });
+    const created = await admin.req('POST', '/api/github/connections', body);
     expect(created.status).toBe(201);
-    expect(created.body.repositories).toBe(2); // fork and archived skipped
+    expect(created.body.repositories).toBe(1); // fork and archived skipped
     expect(JSON.stringify(created.body)).not.toContain(TOKEN);
     const c = await waitSynced(admin);
-    expect(c).toMatchObject({ name: 'Acme GitHub', kind: 'pat', status: 'ok', repoCount: 2, lastError: null });
+    expect(c).toMatchObject({ name: 'Acme GitHub', kind: 'pat', owner: 'acme', status: 'ok', repoCount: 1, lastError: null });
     expect(JSON.stringify((await member.req('GET', '/api/github/connections')).body)).not.toContain(TOKEN);
-    expect(calls.some((x) => x.includes('/repos/acme/fork/'))).toBe(false);
+    expect(calls.some((x) => x.includes('/repos/acme/fork/') || x.includes('/repos/someone/'))).toBe(false);
   });
 
   it('turns each repository into an asset with its direct dependencies, images, runtimes and alerts', async () => {
     const repos = (await member.req('GET', '/api/github/repositories')).body.repositories;
-    expect(repos.map((r: any) => r.name)).toEqual(['acme/shop', 'other/x']);
+    expect(repos.map((r: any) => r.name)).toEqual(['acme/shop']);
     const shop = repos[0];
     expect(shop).toMatchObject({ fullName: 'acme/shop', url: 'https://github.com/acme/shop', language: 'TypeScript', defaultBranch: 'main', dependencies: 4, alerts: { high: 1 } });
 
@@ -1879,25 +1885,90 @@ describe('GitHub integration', () => {
     expect((await operator.req('POST', `/api/github/connections/${id}/sync`)).status).toBe(202);
     const c = await waitSynced(operator);
     expect(c.status).toBe('partial');
-    expect(c.lastError).toMatch(/Dependabot alerts not readable on 2 repositories/);
+    expect(c.lastError).toMatch(/Dependabot alerts not readable on 1 repository/);
     const stack = (await member.req('GET', '/api/tech-stack')).body.stack;
     expect(stack.find((s: any) => s.technology === 'Redis').assets).toEqual([]);
     expect(stack.find((s: any) => s.technology === 'redis (npm)').assets[0].name).toBe('acme/shop');
     /* Alerts that could not be read are kept from the last good sync. */
     const shop = (await member.req('GET', '/api/github/repositories')).body.repositories[0];
     expect(shop.alerts).toEqual({ high: 1 });
+    alertsStatus = 200;
   });
 
-  it('updates without resending the token, filters by owner, and deletes', async () => {
-    const id = (await admin.req('GET', '/api/github/connections')).body.connections[0].id;
-    expect((await operator.req('PUT', `/api/github/connections/${id}`, { name: 'y' })).status).toBe(403);
+  it('a user owner reads only that user\'s repositories; narrowing the owner drops what is out of scope', async () => {
+    const other = await admin.req('POST', '/api/github/connections', { name: 'Other', kind: 'pat', token: TOKEN, owner: 'other' });
+    expect(other.status).toBe(201);
+    expect(other.body.repositories).toBe(1); // other/x only, not someone/public
+    await waitSynced(admin, 'Other');
+    expect((await member.req('GET', '/api/github/repositories')).body.repositories.map((r: any) => r.name)).toEqual(['acme/shop', 'other/x']);
+    let stack = (await member.req('GET', '/api/tech-stack')).body.stack;
+    expect(stack.find((s: any) => s.technology === 'only-in-x (npm)')).toBeTruthy();
+    expect(stack.find((s: any) => s.technology === 'express (npm)').assets.map((a: any) => a.name).sort()).toEqual(['acme/shop', 'other/x']);
+
+    /* Pointing the second connection at acme: other/x is out of scope now. */
+    const up = await admin.req('PUT', `/api/github/connections/${other.body.item.id}`, { name: 'Other', owner: 'acme' });
+    expect(up.status).toBe(200);
+    await waitSynced(admin, 'Other');
+    expect((await member.req('GET', '/api/github/repositories')).body.repositories.map((r: any) => r.name)).toEqual(['acme/shop']);
+    stack = (await member.req('GET', '/api/tech-stack')).body.stack;
+    expect(stack.find((s: any) => s.technology === 'only-in-x (npm)')).toBeUndefined();
+    expect(stack.find((s: any) => s.technology === 'express (npm)').assets.map((a: any) => a.name)).toEqual(['acme/shop']);
+    expect(stack.find((s: any) => s.technology === 'Redis')).toBeTruthy(); // hand-made rows are never pruned
+  });
+
+  it('ignores a repository (from the GitHub tab or by deleting it in Assets) until restored', async () => {
+    const id = (await admin.req('GET', '/api/github/connections')).body.connections.find((c: any) => c.name === 'Acme GitHub').id;
+    let shop = (await member.req('GET', '/api/github/repositories')).body.repositories[0];
+    expect((await member.req('POST', `/api/github/repositories/${shop.assetId}/ignore`)).status).toBe(403);
+    expect((await operator.req('POST', '/api/github/repositories/999999/ignore')).status).toBe(404);
+    const ig = await operator.req('POST', `/api/github/repositories/${shop.assetId}/ignore`);
+    expect(ig.status).toBe(200);
+    expect(ig.body.fullName).toBe('acme/shop');
+    expect((await member.req('GET', '/api/github/repositories')).body.repositories).toEqual([]);
+    let stack = (await member.req('GET', '/api/tech-stack')).body.stack;
+    expect(stack.find((s: any) => s.technology === 'express (npm)')).toBeUndefined();
+    const ignored = (await member.req('GET', '/api/github/ignored')).body.ignored;
+    expect(ignored.map((i: any) => i.fullName)).toEqual(['acme/shop']);
+
+    /* A sync does not bring it back. */
+    expect((await operator.req('POST', `/api/github/connections/${id}/sync`)).status).toBe(202);
+    await waitSynced(operator, 'Acme GitHub');
+    expect((await member.req('GET', '/api/github/repositories')).body.repositories).toEqual([]);
+
+    /* Restored: back on the next sync. */
+    expect((await member.req('DELETE', `/api/github/ignored/${ignored[0].id}`)).status).toBe(403);
+    expect((await operator.req('DELETE', `/api/github/ignored/${ignored[0].id}`)).status).toBe(200);
+    expect((await operator.req('POST', `/api/github/connections/${id}/sync`)).status).toBe(202);
+    await waitSynced(operator, 'Acme GitHub');
+    shop = (await member.req('GET', '/api/github/repositories')).body.repositories[0];
+    expect(shop.name).toBe('acme/shop');
+    stack = (await member.req('GET', '/api/tech-stack')).body.stack;
+    expect(stack.find((s: any) => s.technology === 'express (npm)').assets[0].name).toBe('acme/shop');
+
+    /* Deleting the repository in Assets ignores it too. */
+    expect((await operator.req('DELETE', `/api/assets/${shop.assetId}`)).status).toBe(200);
+    expect((await member.req('GET', '/api/github/ignored')).body.ignored.map((i: any) => i.fullName)).toEqual(['acme/shop']);
+    const again = (await member.req('GET', '/api/github/ignored')).body.ignored[0].id;
+    expect((await operator.req('DELETE', `/api/github/ignored/${again}`)).status).toBe(200);
+    expect((await operator.req('POST', `/api/github/connections/${id}/sync`)).status).toBe(202);
+    await waitSynced(operator, 'Acme GitHub');
+  });
+
+  it('updates without resending the token and deletes', async () => {
+    const list = (await admin.req('GET', '/api/github/connections')).body.connections;
+    const id = list.find((c: any) => c.name === 'Acme GitHub').id;
+    expect((await operator.req('PUT', `/api/github/connections/${id}`, { name: 'y', owner: 'acme' })).status).toBe(403);
     const up = await admin.req('PUT', `/api/github/connections/${id}`, { name: 'Acme only', owner: 'acme', dependabot: false });
     expect(up.status).toBe(200);
     expect(up.body.item).toMatchObject({ name: 'Acme only', owner: 'acme', dependabot: false });
     expect(up.body.repositories).toBe(1);
+    await waitSynced(admin, 'Acme only');
     expect((await admin.req('PUT', `/api/github/connections/${id}`, { name: 'z', owner: 'bad owner!' })).status).toBe(400);
+    expect((await admin.req('PUT', `/api/github/connections/${id}`, { name: 'z', owner: '' })).status).toBe(400);
     expect((await operator.req('DELETE', `/api/github/connections/${id}`)).status).toBe(403);
-    expect((await admin.req('DELETE', `/api/github/connections/${id}`)).status).toBe(200);
+    for (const c of (await admin.req('GET', '/api/github/connections')).body.connections) {
+      expect((await admin.req('DELETE', `/api/github/connections/${c.id}`)).status).toBe(200);
+    }
     expect((await admin.req('GET', '/api/github/connections')).body.connections).toEqual([]);
 
     const { setGithubTransport } = await import('../services/github/client');
