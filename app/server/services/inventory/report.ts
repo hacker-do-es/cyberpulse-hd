@@ -58,11 +58,12 @@ const MAX_CONTAINERS = 300;
 const MAX_FIELD = 300;
 
 function clean(s: string | undefined): string {
+  // eslint-disable-next-line no-control-regex -- stripping control characters is the point
   return (s ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, MAX_FIELD);
 }
 
 export function parseReport(text: string): ParsedReport {
-  const lines = text.replace(/^﻿/, '').split(/\r?\n/);
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
   if (lines.length > MAX_LINES) throw new ReportError(`Report too long (max ${MAX_LINES} lines)`);
   const r: ParsedReport = {
     agentVersion: null, hostname: null, fqdn: null, machineId: null, type: null, os: null, winOs: null,
@@ -179,8 +180,8 @@ export function imageName(ref: string): string {
 function better(a: MappedTech, b: MappedTech): boolean {
   /* Keep the newest version when several packages map to one technology
      (python3.11 and python3.12): one version per asset and technology. */
-  const pa = (a.version ?? '').split(/[.\-]/).map((x) => parseInt(x, 10) || 0);
-  const pb = (b.version ?? '').split(/[.\-]/).map((x) => parseInt(x, 10) || 0);
+  const pa = (a.version ?? '').split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  const pb = (b.version ?? '').split(/[.-]/).map((x) => parseInt(x, 10) || 0);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
     if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
   }

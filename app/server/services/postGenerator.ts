@@ -125,7 +125,7 @@ function newsAnalysisTemplate(
 
 function quickSummaryTemplate(
   a: Pick<NewsArticle, 'title' | 'summary' | 'severity' | 'category'>,
-  tone: string, lang: 'en' | 'es', wc: string
+  tone: string, lang: 'en' | 'es', _wc: string
 ): string {
   const emoji = severityEmoji[a.severity] || '⚡';
   const header = lang === 'es'
@@ -160,7 +160,7 @@ function threadTemplate(
 
 function contrarianTemplate(
   a: Pick<NewsArticle, 'title' | 'summary' | 'severity' | 'category'>,
-  tone: string, lang: 'en' | 'es', wc: string
+  tone: string, lang: 'en' | 'es', _wc: string
 ): string {
   const emoji = severityEmoji[a.severity] || '💡';
   const challenge = baseTone(tone, lang === 'es'
@@ -181,7 +181,7 @@ function contrarianTemplate(
 
 function storytellingTemplate(
   a: Pick<NewsArticle, 'title' | 'summary' | 'severity' | 'category'>,
-  tone: string, lang: 'en' | 'es', wc: string
+  tone: string, lang: 'en' | 'es', _wc: string
 ): string {
   const emoji = severityEmoji[a.severity] || '📖';
   const open = lang === 'es'

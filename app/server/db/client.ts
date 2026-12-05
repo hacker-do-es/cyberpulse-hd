@@ -50,6 +50,25 @@ export function getDb(): Db {
    cascade into every child table (e.g. channels → deliveries). Integrity is
    checked before foreign keys go back on, and a copy of the database is
    taken first so a failed upgrade can be undone. */
+/* Pre-migration copies pile up (one per upgrade, the size of the database):
+   the newest KEEP_MIGRATION_BACKUPS stay. */
+export const KEEP_MIGRATION_BACKUPS = 10;
+
+export function pruneBackups(file: string, keep = KEEP_MIGRATION_BACKUPS): string[] {
+  const dir = path.dirname(file);
+  const prefix = `${path.basename(file).replace(/\.db$/, '')}.pre-migration-`;
+  const old = fs.readdirSync(dir).filter((f) => f.startsWith(prefix) && f.endsWith('.db')).sort().reverse().slice(keep);
+  for (const f of old) {
+    try {
+      fs.unlinkSync(path.join(dir, f));
+    } catch (err) {
+      console.warn(`[DB] Could not remove old backup ${f}:`, err);
+    }
+  }
+  if (old.length) console.log(`[DB] Removed ${old.length} old pre-migration backup(s)`);
+  return old;
+}
+
 function runMigrations(conn: Database.Database, orm: Db, file: string): void {
   const files = readMigrationFiles({ migrationsFolder: MIGRATIONS_DIR });
   const hasJournal = conn.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'`).get();
@@ -60,6 +79,7 @@ function runMigrations(conn: Database.Database, orm: Db, file: string): void {
     const backup = file.replace(/\.db$/, `.pre-migration-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
     conn.prepare('VACUUM INTO ?').run(backup);
     console.log(`[DB] Backup before migrating: ${path.basename(backup)}`);
+    pruneBackups(file);
   }
 
   conn.pragma('foreign_keys = OFF');

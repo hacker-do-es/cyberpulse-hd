@@ -58,7 +58,9 @@ export interface LinkedInApp {
 const scopeList = (v: string | undefined) => (v || '').trim().split(/[\s,]+/).filter(Boolean);
 
 export const LINKEDIN_MEMBER_SCOPES = ['openid', 'profile', 'w_member_social'];
-export const LINKEDIN_ORG_SCOPES = ['w_organization_social', 'r_organization_admin'];
+/* Community Management grants rw_organization_admin, not r_organization_admin
+   (asking for the latter fails with unauthorized_scope_error). */
+export const LINKEDIN_ORG_SCOPES = ['w_organization_social', 'rw_organization_admin'];
 
 export const linkedinConfig = () => {
   const redirectUri = (process.env.LINKEDIN_REDIRECT_URI || '').trim();

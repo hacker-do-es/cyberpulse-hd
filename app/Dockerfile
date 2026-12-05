@@ -30,7 +30,9 @@ FROM deps AS frontend-builder
 
 WORKDIR /app
 COPY . .
-RUN npm run build
+# The server runs from source with tsx (no compile step), so its types and
+# the tests are checked here: an error stops the image instead of shipping.
+RUN npm run build && npm run typecheck:server && npm test
 
 # ─── Stage 3: production ────────────────────────────────────────────────────
 FROM node:24.22.3-slim AS production

@@ -152,6 +152,7 @@ export async function scrapeAll(): Promise<{ total: number; errors: string[] }> 
 
 /* Retention: the newest 100 articles per source. */
 export function cleanOldArticles(): void {
+  const twins = articleRepository.pruneDuplicates();
   articleRepository.pruneKeepPerSource(100);
-  console.log('[SCRAPER] Cleaned old articles');
+  console.log(`[SCRAPER] Cleaned old articles${twins ? ` (${twins} duplicates)` : ''}`);
 }

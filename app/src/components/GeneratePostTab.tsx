@@ -583,7 +583,7 @@ export default function GeneratePostTab({ articles, selectedArticleId: propArtic
         runLocal();
       }
     });
-  }, [selectedArticle, tone, format, length, language, showToast, isDailyDigest, selectedArticleIds, aiAvailable]);
+  }, [selectedArticle, tone, format, length, language, showToast, isDailyDigest, selectedArticleIds, aiAvailable, articles]);
 
   /* Regenerate */
   const handleRegenerate = useCallback(() => {

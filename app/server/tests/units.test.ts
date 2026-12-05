@@ -261,3 +261,18 @@ describe('My Stack over all companies', () => {
     expect(mergeVuln([{ status: 'no_cve', cves: [], units: [] }, { status: 'not_affected', cves: [], units: [] }]).status).toBe('not_affected');
   });
 });
+
+describe('pre-migration backups', () => {
+  it('keeps the newest ten', async () => {
+    const fs = await import('fs');
+    const os = await import('os');
+    const path = await import('path');
+    const { pruneBackups } = await import('../db/client');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-bk-'));
+    const names = Array.from({ length: 13 }, (_, i) => `cyberpulse.pre-migration-2026-12-${String(i + 1).padStart(2, '0')}T10-00-00-000Z.db`);
+    for (const n of [...names, 'cyberpulse.db', 'other.pre-migration-x.db']) fs.writeFileSync(path.join(dir, n), 'x');
+    expect(pruneBackups(path.join(dir, 'cyberpulse.db'))).toEqual(names.slice(0, 3).reverse());
+    expect(fs.readdirSync(dir).sort()).toEqual([...names.slice(3), 'cyberpulse.db', 'other.pre-migration-x.db'].sort());
+    fs.rmSync(dir, { recursive: true });
+  });
+});

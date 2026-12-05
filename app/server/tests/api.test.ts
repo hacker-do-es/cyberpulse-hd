@@ -884,7 +884,7 @@ describe('multitenant API', () => {
       /* Off by default: the Page scopes are not requested. */
       expect((await liAdmin.req('GET', '/api/linkedin')).body.orgPosting).toBe(false);
       process.env.LINKEDIN_ORG_POSTING = '1';
-      expect(await connect()).toBe('openid profile w_member_social w_organization_social r_organization_admin');
+      expect(await connect()).toBe('openid profile w_member_social w_organization_social rw_organization_admin');
 
       /* Only Pages with a posting role, with their names. */
       const st = (await liAdmin.req('GET', '/api/linkedin')).body;
@@ -988,7 +988,7 @@ describe('multitenant API', () => {
       expect(await connect('main')).toEqual({ clientId: 'mainApp', scope: 'openid profile w_member_social' });
       st = (await liAdmin.req('GET', '/api/linkedin')).body;
       expect(st).toMatchObject({ connected: true, canPostAsMember: true, canPostAsOrganization: false, organizations: [], pagesConnection: { connected: false } });
-      expect(await connect('pages')).toEqual({ clientId: 'pagesApp', scope: 'w_organization_social r_organization_admin' });
+      expect(await connect('pages')).toEqual({ clientId: 'pagesApp', scope: 'w_organization_social rw_organization_admin' });
       expect(calls.filter((c) => c.url.endsWith('/accessToken')).pop()!.init.body).toContain('client_secret=pagesSecret');
       st = (await liAdmin.req('GET', '/api/linkedin')).body;
       expect(st).toMatchObject({ canPostAsMember: true, canPostAsOrganization: true, name: 'Alice Example', pagesConnection: { connected: true } });
@@ -2554,5 +2554,34 @@ describe('external attack surface', () => {
       setSurfaceNet(null);
       setCveTransport(null);
     }
+  });
+});
+
+describe('duplicate news', () => {
+  it('keeps one article per source and title', async () => {
+    const { articleRepository } = await import('../repositories/articleRepository');
+    const { getSqlite } = await import('../db/client');
+    const base = { source: 'DupFeed', category: 'VULNERABILITY', summary: 's', publishedAt: '2026-12-05T10:00:00.000Z' };
+    const added = articleRepository.insertMany([
+      { ...base, title: 'CVE-2026-1 thing', url: 'https://dup.test/cve/CVE-2026-1' } as any,
+      { ...base, title: 'CVE-2026-1 thing', url: 'https://dup.test/cvelist/CVE-2026-1' } as any,
+      { ...base, title: 'CVE-2026-2 other', url: 'https://dup.test/cve/CVE-2026-2' } as any,
+    ]);
+    expect(added).toBe(2);
+    expect(articleRepository.insertMany([{ ...base, title: 'CVE-2026-2 other', url: 'https://dup.test/again' } as any])).toBe(0);
+    /* Rows stored before the check existed are pruned. */
+    getSqlite().prepare(`INSERT INTO articles (title, url, source, category, summary, published_at) VALUES ('CVE-2026-2 other', 'https://dup.test/old', 'DupFeed', 'VULNERABILITY', 's', '2026-12-06T08:00:00.000Z')`).run();
+    /* The same title from another source is a different article. */
+    expect(articleRepository.insertMany([{ ...base, source: 'OtherFeed', title: 'CVE-2026-1 thing', url: 'https://other.test/1' } as any])).toBe(1);
+    /* A recurring title weeks later is a new article. */
+    expect(articleRepository.insertMany([{ ...base, title: 'CVE-2026-1 thing', url: 'https://dup.test/later', publishedAt: '2026-12-20T10:00:00.000Z' } as any])).toBe(1);
+    expect(articleRepository.pruneDuplicates()).toBe(1);
+    const rows = getSqlite().prepare(`SELECT source, url FROM articles WHERE url LIKE 'https://dup.test/%' OR url LIKE 'https://other.test/%' ORDER BY id`).all();
+    expect(rows).toEqual([
+      { source: 'DupFeed', url: 'https://dup.test/cve/CVE-2026-1' },
+      { source: 'DupFeed', url: 'https://dup.test/cve/CVE-2026-2' },
+      { source: 'OtherFeed', url: 'https://other.test/1' },
+      { source: 'DupFeed', url: 'https://dup.test/later' },
+    ]);
   });
 });

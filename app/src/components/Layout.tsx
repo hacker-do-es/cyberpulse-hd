@@ -184,7 +184,7 @@ export default function Layout() {
   const handleSelectArticle = useCallback((id: string) => {
     setSelectedArticleId(id);
     setActiveTab('generate');
-  }, []);
+  }, [setActiveTab]);
 
   /* Platform staff with no company picked see My Stack summed over every company. */
   const allCompanies = !hasTenant && can('platform.switchTenant');

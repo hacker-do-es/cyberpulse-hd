@@ -300,7 +300,9 @@ export default function AssetManager({ canEdit, refreshKey, onChanged }: { canEd
                       : <span className="text-text-tertiary">—</span>}
                   </td>
                   {canEdit && (
-                    <td className="px-3 py-2 text-right whitespace-nowrap">
+                    <td className="px-2 py-2 w-8">
+                      {/* Stacked: three icons side by side pushed the table past its width. */}
+                      <div className="flex flex-col items-center gap-0.5">
                       <a
                         href={`/api/assets/${a.id}/sbom`}
                         download
@@ -331,6 +333,7 @@ export default function AssetManager({ canEdit, refreshKey, onChanged }: { canEd
                       >
                         <Trash2 size={14} />
                       </button>
+                      </div>
                     </td>
                   )}
                 </tr>
