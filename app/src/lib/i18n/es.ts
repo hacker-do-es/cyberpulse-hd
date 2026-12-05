@@ -1077,6 +1077,7 @@ export const ES: Record<string, string> = {
   'Works with the stack, assets and inventory agents and runs the existing channels. No users or integrations.': 'Gestiona el stack, los activos y los agentes de inventario y ejecuta los canales existentes. Sin usuarios ni integraciones.',
   // Risk (KEV / EPSS)
   'Risk': 'Riesgo',
+  'Risk Management': 'Gestión de riesgos',
   'Ransomware': 'Ransomware',
   "In CISA's catalog of actively exploited vulnerabilities": 'En el catálogo de CISA de vulnerabilidades explotadas activamente',
   'CISA due date: {date}': 'Fecha límite de CISA: {date}',

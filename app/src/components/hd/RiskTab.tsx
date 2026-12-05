@@ -565,7 +565,7 @@ export default function RiskTab() {
   return (
     <div className="max-w-6xl mx-auto pb-12 space-y-6">
       <PageHeader
-        title={`${me?.activeTenant?.name ?? tr('Company')} · ${tr('Risk')}`}
+        title={`${me?.activeTenant?.name ?? tr('Company')} · ${tr('Risk Management')}`}
         subtitle={tr('Every known vulnerability on the company\'s assets, ranked by how likely it is to be exploited (CISA KEV, FIRST EPSS), its CVSS and the criticality of the asset. Start from the top.')}
       />
 
