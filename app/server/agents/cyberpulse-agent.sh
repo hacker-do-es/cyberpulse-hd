@@ -19,7 +19,7 @@
 
 set -euo pipefail
 
-AGENT_VERSION="1.2.0"
+AGENT_VERSION="1.2.1"
 CONF="/etc/cyberpulse-agent.conf"
 BIN="/usr/local/sbin/cyberpulse-agent"
 
@@ -126,7 +126,10 @@ INNER
     else
       listed=""
     fi
-    printf '%s\n' "$listed" | grep -v '^$' | head -n 300 | while IFS=$'\t' read -r cname img cid; do
+    # sed, not grep or head: grep fails when nothing matches (no container
+    # running) and head can cut printf off; with pipefail + errexit either
+    # one ended the whole report silently (1.2.0).
+    printf '%s\n' "$listed" | sed -n '/./p' | sed -n '1,300p' | while IFS=$'\t' read -r cname img cid; do
       local label
       label="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$img" 2>/dev/null || true)"
       [ "$label" = "<no value>" ] && label=""

@@ -87,3 +87,44 @@ describe('inventory report mapping', () => {
     expect(by.OpenSSH.package).toBe('Debian:13|openssh|1:10.0p1-7+deb13u4');
   });
 });
+
+/* The Linux agent itself, with a stand-in "docker" on the PATH. */
+describe('Linux agent: Docker', () => {
+  const run = async (psOutput: string) => {
+    const { spawnSync } = await import('child_process');
+    const fs = await import('fs');
+    const os = await import('os');
+    const path = await import('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-docker-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'docker'), [
+        '#!/bin/sh',
+        'case "$1" in',
+        '  info) exit 0 ;;',
+        `  ps) printf '%b' '${psOutput}' ;;`,
+        '  image) echo "<no value>" ;;',
+        '  *) exit 1 ;;',
+        'esac',
+      ].join('\n'), { mode: 0o755 });
+      const agent = path.resolve(__dirname, '../agents/cyberpulse-agent.sh');
+      return spawnSync('bash', [agent, 'print'], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, encoding: 'utf8', timeout: 60_000 });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it('reports "docker ok" and finishes when no container is running (1.2.0 stopped silently)', async () => {
+    const r = await run('');
+    expect(r.status).toBe(0);
+    expect(r.stdout).toMatch(/^docker\tok$/m);
+    expect(r.stdout).not.toMatch(/^container\t/m);
+  });
+
+  it('lists running containers', async () => {
+    const r = await run('web\\tnginx:1.27\\tabc123\\ndb\\tpostgres:17\\tdef456\\n');
+    expect(r.status).toBe(0);
+    const lines = r.stdout.split('\n').filter((l) => l.startsWith('container\t'));
+    expect(lines).toEqual(['container\tweb\tnginx:1.27\t\tabc123', 'container\tdb\tpostgres:17\t\tdef456']);
+    expect(parseReport(r.stdout)).toMatchObject({ dockerListed: true, containersTruncated: false });
+  });
+});
