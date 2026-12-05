@@ -362,10 +362,44 @@ export type CveVerdict =
   | { status: 'not_listed' }
   | { status: 'unknown' };
 
+/* Windows 10/11 and Server: the build (third number of 10.0.<build>.<UBR>)
+   is the release branch (26100 = 24H2, 26200 = 25H2, 28000 = 26H1). NVD
+   lists each branch as its own product with ranges that have no start
+   ("windows_11_26h1: < 10.0.28000.2525"), which would otherwise take in
+   every older build of every other branch. Only entries of the installed
+   build speak for it; a Windows product with none left is not about it. */
+const WINDOWS_BUILD = /^10\.0\.(\d{4,6})\.\d+$/;
+
+function buildOf(s: string | undefined): string | null {
+  return s ? WINDOWS_BUILD.exec(s.trim())?.[1] ?? null : null;
+}
+
+function windowsScoped(products: AffectedProduct[], version: string): AffectedProduct[] {
+  const build = buildOf(version);
+  if (!build) return products;
+  const out: AffectedProduct[] = [];
+  for (const p of products) {
+    if (!/windows/i.test(`${p.vendor} ${p.product}`)) {
+      out.push(p);
+      continue;
+    }
+    const entries = p.entries.filter((e) => {
+      const builds = [e.exact, e.start, e.end].map(buildOf).filter((b): b is string => b !== null);
+      /* No Windows build in the entry (odd data): keep it as it is. */
+      return builds.length === 0 || builds.includes(build);
+    });
+    if (entries.length) out.push({ ...p, entries });
+  }
+  return out;
+}
+
 export function evaluateCve(data: CveData, techKeys: string[], cpe: string | null | undefined, version: string): CveVerdict {
   if (!data.products.length) return { status: 'unknown' };
-  const products = matchingProducts(data, techKeys, cpe);
-  if (!products.length) return { status: 'not_listed' };
+  const named = matchingProducts(data, techKeys, cpe);
+  if (!named.length) return { status: 'not_listed' };
+  const products = windowsScoped(named, version);
+  /* Windows, but only other branches are listed: this build is not. */
+  if (!products.length) return { status: 'not_affected' };
   const results = products.map((p) => evaluateProduct(p, version));
   const affected = results.find((r) => r.status === 'affected') as { status: 'affected'; fixedIn?: string } | undefined;
   if (affected) {

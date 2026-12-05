@@ -144,3 +144,35 @@ describe('F5 style per-branch ranges plus an open range for old branches', () =>
     expect(st('1.9.4').status).toBe('not_affected');
   });
 });
+
+/* Windows: NVD lists each release branch as a product with start-less
+   ranges (CVE-2026-50489 as stored on 2026-12-05, trimmed). */
+describe('Windows builds', () => {
+  const r = (product: string, start: string | undefined, end: string, source: 'cna' | 'nvd') => ({
+    source, vendor: source === 'nvd' ? 'microsoft' : 'Microsoft', product, defaultStatus: source === 'nvd' ? 'unaffected' as const : null,
+    entries: [{ status: 'affected' as const, ...(start ? { start, startIncl: true } : {}), end, endIncl: false }],
+  });
+  const data = {
+    cvss: 8.8, published: null,
+    products: [
+      r('Windows 10 Version 1607', '10.0.14393.0', '10.0.14393.8800', 'cna'),
+      r('Windows 11 Version 24H2', '10.0.26100.0', '10.0.26100.8875', 'cna'),
+      r('Windows 11 Version 25H2', '10.0.26200.0', '10.0.26200.8875', 'cna'),
+      r('Windows 11 version 26H1', '10.0.28000.0', '10.0.28000.2525', 'cna'),
+      r('windows_11_24h2', undefined, '10.0.26100.8875', 'nvd'),
+      r('windows_11_25h2', undefined, '10.0.26200.8875', 'nvd'),
+      r('windows_11_26h1', undefined, '10.0.28000.2525', 'nvd'),
+    ],
+  };
+  const v = (version: string) => evaluateCve(data, techKeys('Windows 11 Pro'), null, version);
+
+  it('judges a build only by the ranges of its own branch', () => {
+    /* 25H2 past its fix: not the 26H1 range "< 10.0.28000.2525". */
+    expect(v('10.0.26200.10075')).toEqual({ status: 'not_affected' });
+    expect(v('10.0.26200.8000')).toEqual({ status: 'affected', fixedIn: '10.0.26200.8875' });
+    expect(v('10.0.28000.2000')).toEqual({ status: 'affected', fixedIn: '10.0.28000.2525' });
+    expect(v('10.0.28000.2525')).toEqual({ status: 'not_affected' });
+    /* A branch the record does not list (Windows 11 23H2 here). */
+    expect(v('10.0.22631.7000')).toEqual({ status: 'not_affected' });
+  });
+});
