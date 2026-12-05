@@ -7,6 +7,7 @@ import { sendEmail, summarizeReport } from '../services/mail/send';
 import { parseStoredTarget } from '../services/mail/target';
 import { recentCveIds } from '../services/vuln/cveSync';
 import { refreshFindings } from '../services/vuln/findings';
+import { toSqlUtc } from '../services/schedule';
 import { syncEpss, syncKev } from '../services/vuln/intel';
 import { deliver } from '../services/webhooks';
 
@@ -20,6 +21,12 @@ export async function runFindingsJob(): Promise<void> {
   if (findingsRunning) return;
   findingsRunning = true;
   try {
+    try {
+      const n = findingRepository.expireAccepted(toSqlUtc(new Date()));
+      if (n) console.log(`[RISK] ${n} accepted risks expired and reopened`);
+    } catch (err) {
+      console.error('[RISK] expiring accepted risks failed:', err);
+    }
     for (const tenantId of findingRepository.tenantsWithAssets()) {
       try {
         const r = await refreshFindings(tenantId);

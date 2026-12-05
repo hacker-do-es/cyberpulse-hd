@@ -19,6 +19,8 @@ export interface EmailDigest {
   summary: string | null;
   items: EmailItem[];
   findings?: FindingsSection;
+  /* Findings past the remediation SLA: a reminder, repeated each digest. */
+  overdue?: FindingsSection;
   /* Free text shown instead of the item list (test message). */
   body?: string;
   labels: ReportLabels & { summary: string };
@@ -89,11 +91,15 @@ export function renderEmailHtml(d: EmailDigest): string {
     parts.push(row(group.items.map((it) => card(it, d.labels)).join(''), '4px 28px'));
   }
 
-  const f = d.findings;
-  if (f && f.items.length) {
+  const sections: [FindingsSection | undefined, string, string, string][] = [
+    [d.findings, '#7c3aed', '#f5f3ff', '#6d28d9'],
+    [d.overdue, '#b91c1c', '#fef2f2', '#b91c1c'],
+  ];
+  for (const [f, border, bg, fg] of sections) {
+    if (!f || !f.items.length) continue;
     parts.push(row(
-      `<div style="margin-top:18px;border-left:4px solid #7c3aed;padding:6px 12px;background:#f5f3ff;border-radius:0 4px 4px 0;">` +
-      `<span style="font-size:13px;font-weight:800;letter-spacing:.06em;color:#6d28d9;">${escapeHtml(f.heading.toUpperCase())}</span>` +
+      `<div style="margin-top:18px;border-left:4px solid ${border};padding:6px 12px;background:${bg};border-radius:0 4px 4px 0;">` +
+      `<span style="font-size:13px;font-weight:800;letter-spacing:.06em;color:${fg};">${escapeHtml(f.heading.toUpperCase())}</span>` +
       ` <span style="font-size:12px;color:#6b7280;">(${f.items.length + f.more})</span></div>`,
       '8px 28px 4px',
     ));
@@ -165,8 +171,9 @@ export function renderEmailText(d: EmailDigest): string {
   const critical = everything.filter((i) => i.tier === 'high').length;
   if (critical && d.labels.inCritical) counts.push(`${critical} ${d.labels.inCritical}`);
   if (counts.length) lines.splice(1, 0, counts.join(' · '));
-  const sections = groupByTier(d.items).map((g) => ({ title: g.tier ? `${(d.labels.tiers?.[g.tier] ?? g.tier).toUpperCase()} (${g.items.length})` : null, items: g.items }));
-  if (d.findings?.items.length) sections.push({ title: `${d.findings.heading.toUpperCase()} (${d.findings.items.length + d.findings.more})`, items: d.findings.items });
+  const sections: { title: string | null; items: EmailItem[]; more?: string | null }[] = groupByTier(d.items).map((g) => ({ title: g.tier ? `${(d.labels.tiers?.[g.tier] ?? g.tier).toUpperCase()} (${g.items.length})` : null, items: g.items }));
+  const extra = [d.findings, d.overdue].filter((f): f is FindingsSection => Boolean(f?.items.length));
+  for (const f of extra) sections.push({ title: `${f.heading.toUpperCase()} (${f.items.length + f.more})`, items: f.items, more: f.more > 0 ? f.moreLabel : null });
   for (const group of sections) {
     if (group.title) lines.push('', `== ${group.title} ==`);
     for (const it of group.items) {
@@ -181,8 +188,8 @@ export function renderEmailText(d: EmailDigest): string {
       const url = safeUrl(it.url);
       if (url) lines.push(`  ${url}`);
     }
+    if (group.more) lines.push('', group.more);
   }
-  if (d.findings && d.findings.more > 0) lines.push('', d.findings.moreLabel);
   if (d.footerHtml === null && d.defaultFooter) lines.push('', '--', d.defaultFooter);
   else if (d.footerHtml) {
     const t = htmlToText(fillPlaceholdersHtml(d.footerHtml, d.company, d.count));

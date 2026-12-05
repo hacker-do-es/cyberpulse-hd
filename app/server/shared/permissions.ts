@@ -8,11 +8,13 @@
                  reads the audit log; cannot manage companies, feeds or users.
    Company roles:
      admin       everything inside the company: users and integrations
-                 (channels, AI provider, LinkedIn, GitHub).
+                 (channels, AI provider, LinkedIn, GitHub), accepting risks
+                 and the remediation SLA.
      operator    day-to-day work: any change to the stack and the assets,
                  inventory agent tokens (to add reporting hosts), running
-                 existing channels, generating content and proposing
-                 LinkedIn posts. No users, no integrations.
+                 existing channels, generating content, proposing
+                 LinkedIn posts and the remediation of findings (status,
+                 owner). No users, no integrations, no risk acceptance.
      member      read only ("Lector" in the UI). */
 
 export const ROLES = ['superadmin', 'support', 'admin', 'operator', 'member'] as const;
@@ -44,6 +46,7 @@ export const PERMISSIONS = [
   'linkedin.connect',        // connect a LinkedIn account (an integration)
   'linkedin.approve',        // approve / reject / publish LinkedIn posts
   'integrations.github',     // connect GitHub (token or app)
+  'risk.accept',             // accept the risk of a finding (or undo it), set the remediation SLA
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -53,7 +56,7 @@ const OPERATOR: Permission[] = [
 
 const ADMIN: Permission[] = [
   ...OPERATOR, 'channels.manage', 'settings.manage', 'users.manage',
-  'linkedin.connect', 'linkedin.approve', 'integrations.github',
+  'linkedin.connect', 'linkedin.approve', 'integrations.github', 'risk.accept',
 ];
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {

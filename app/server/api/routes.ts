@@ -103,6 +103,13 @@ export function apiRouter(appVersion: string): express.Router {
   api.get('/risk', ...tenantCan('inventory.read'), handle(riskController.overview));
   api.get('/risk/findings', ...tenantCan('inventory.read'), handle(riskController.findings));
   api.post('/risk/refresh', ...tenantCan('inventory.write'), writeLimiter, handle(riskController.refresh));
+  api.get('/risk/assignees', ...tenantCan('inventory.read'), handle(riskController.assignees));
+  api.get('/risk/activity', ...tenantCan('inventory.read'), handle(riskController.activity));
+  api.get('/risk/sla', ...tenantCan('inventory.read'), handle(riskController.getSla));
+  api.put('/risk/sla', ...tenantCan('risk.accept'), writeLimiter, handle(riskController.updateSla));
+  api.post('/risk/findings/bulk', ...tenantCan('inventory.write'), writeLimiter, handle(riskController.bulkUpdate));
+  api.get('/risk/findings/:id/events', ...tenantCan('inventory.read'), handle(riskController.events));
+  api.patch('/risk/findings/:id', ...tenantCan('inventory.write'), writeLimiter, handle(riskController.update));
 
   api.get('/github/connections', ...tenantCan('inventory.read'), handle(githubController.list));
   api.post('/github/connections', ...tenantCan('integrations.github'), writeLimiter, handle(githubController.create));

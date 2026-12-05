@@ -2103,3 +2103,164 @@ describe('risk prioritization (KEV / EPSS)', () => {
     setCveTransport(null);
   });
 });
+
+describe('remediation workflow and SLA', () => {
+  const root = new Client();
+  const admin = new Client();
+  const oper = new Client();
+  const member = new Client();
+
+  it('tracks status, owner, history and SLA of findings, and reminds overdue ones in digests', async () => {
+    const { setCveTransport } = await import('../services/vuln/cveSync');
+    const { setIntelTransport } = await import('../services/vuln/intel');
+    const { runFindingsJob } = await import('../useCases/runRiskJobs');
+    const { refreshFindings } = await import('../services/vuln/findings');
+    const { getSqlite } = await import('../db/client');
+    setCveTransport(async () => new Response('{}', { status: 404 }), 0);
+    setIntelTransport(async () => new Response('{"data":[]}', { status: 200, headers: { 'content-type': 'application/json' } }));
+
+    await root.login('root', PW);
+    expect((await root.req('POST', '/api/admin/tenants', { name: 'Slaco', language: 'es', admin: { username: 'slaa', password: PW } })).status).toBe(201);
+    await admin.login('slaa', PW);
+    const op = await admin.req('POST', '/api/users', { username: 'slao', password: PW, role: 'operator' });
+    expect(op.status).toBe(201);
+    expect((await admin.req('POST', '/api/users', { username: 'slam', password: PW, role: 'member' })).status).toBe(201);
+    await oper.login('slao', PW);
+    await member.login('slam', PW);
+    const me = (await admin.req('GET', '/api/auth/me')).body;
+    const tenantId = me.activeTenant.id;
+    const opId = op.body.user.id;
+
+    const row = (await admin.req('POST', '/api/tech-stack', { technology: 'openssl' })).body.item;
+    const srv = (await admin.req('POST', '/api/assets', { name: 'SRV-SLA', criticality: 'high', stackItemIds: [row.id] })).body.item;
+    const db = getSqlite();
+    const setOsv = db.prepare(`UPDATE stack_item_assets SET package = 'Debian:13|openssl', version = '3.0.11', osv_cves = ?, osv_checked_at = CURRENT_TIMESTAMP WHERE asset_id = ?`);
+    setOsv.run('["CVE-2026-1001","CVE-2026-1002","CVE-2026-1003","CVE-2026-1004"]', srv.id);
+    const rec = db.prepare(`INSERT OR REPLACE INTO cve_records (cve_id, status, data, fetched_at) VALUES (?, 'ok', ?, datetime('now'))`);
+    for (const [id, cvss] of [['CVE-2026-1001', 9.8], ['CVE-2026-1002', 9.1], ['CVE-2026-1003', 7.5], ['CVE-2026-1004', 5.0]] as const) {
+      rec.run(id, JSON.stringify({ cveOrg: { products: [], cvss, published: null }, nvd: null }));
+    }
+    await refreshFindings(tenantId);
+    const ids = Object.fromEntries((db.prepare(`SELECT id, vuln_id FROM asset_findings WHERE tenant_id = ?`).all(tenantId) as any[]).map((r) => [r.vuln_id, r.id]));
+
+    /* Default SLA; everything starts open, unassigned and within it. */
+    let risk = (await admin.req('GET', '/api/risk')).body;
+    expect(risk.sla.policy).toEqual({ kev: 7, critical: 15, high: 30, medium: 90, low: null });
+    expect(risk.summary).toMatchObject({ findings: 4, unassigned: 4, byStatus: { open: 4, in_progress: 0, accepted: 0, false_positive: 0 } });
+    expect(risk.sla.metrics).toMatchObject({ overdue: 0, withinSla: 100 });
+    let list = (await admin.req('GET', '/api/risk/findings')).body.findings;
+    expect(list[0]).toMatchObject({ status: 'open', assigneeId: null, slaState: 'ok' });
+
+    /* Operators move findings and assign them; members cannot. */
+    expect((await member.req('PATCH', `/api/risk/findings/${ids['CVE-2026-1001']}`, { status: 'in_progress' })).status).toBe(403);
+    const upd = await oper.req('PATCH', `/api/risk/findings/${ids['CVE-2026-1001']}`, { status: 'in_progress', assigneeId: opId, note: 'patching Monday' });
+    expect(upd.status).toBe(200);
+    expect(upd.body.changed).toBe(1);
+    expect((await oper.req('PATCH', `/api/risk/findings/${ids['CVE-2026-1001']}`, { status: 'bogus' })).status).toBe(400);
+    expect((await oper.req('PATCH', `/api/risk/findings/${ids['CVE-2026-1001']}`, {})).status).toBe(400);
+    expect((await oper.req('GET', '/api/risk/findings?assignee=me')).body.findings.map((f: any) => f.vulnId)).toEqual(['CVE-2026-1001']);
+    expect((await oper.req('GET', '/api/risk/findings?status=in_progress')).body.total).toBe(1);
+
+    /* Users of another company cannot be assigned. */
+    await root.req('POST', '/api/admin/tenants', { name: 'Otherslaco', language: 'en', admin: { username: 'oslaa', password: PW } });
+    const stranger = (db.prepare(`SELECT id FROM users WHERE username = 'oslaa'`).get() as any).id;
+    expect((await admin.req('PATCH', `/api/risk/findings/${ids['CVE-2026-1002']}`, { assigneeId: stranger })).status).toBe(400);
+
+    /* Accepting a risk: admins only, with a reason and an expiry date. */
+    const until = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+    expect((await oper.req('PATCH', `/api/risk/findings/${ids['CVE-2026-1003']}`, { status: 'accepted', note: 'legacy box', acceptedUntil: until })).status).toBe(403);
+    expect((await admin.req('PATCH', `/api/risk/findings/${ids['CVE-2026-1003']}`, { status: 'accepted', acceptedUntil: until })).status).toBe(400);
+    expect((await admin.req('PATCH', `/api/risk/findings/${ids['CVE-2026-1003']}`, { status: 'accepted', note: 'legacy box', acceptedUntil: '2020-01-01' })).status).toBe(400);
+    expect((await admin.req('PATCH', `/api/risk/findings/${ids['CVE-2026-1003']}`, { status: 'accepted', note: 'legacy box', acceptedUntil: until })).status).toBe(200);
+    /* …and only an admin can undo it. */
+    expect((await oper.req('PATCH', `/api/risk/findings/${ids['CVE-2026-1003']}`, { status: 'open' })).status).toBe(403);
+
+    /* False positives need a reason; several at once. */
+    expect((await oper.req('POST', '/api/risk/findings/bulk', { ids: [ids['CVE-2026-1004']], status: 'false_positive' })).status).toBe(400);
+    const bulk = await oper.req('POST', '/api/risk/findings/bulk', { ids: [ids['CVE-2026-1004'], 999999], status: 'false_positive', note: 'backported fix' });
+    expect(bulk.body).toMatchObject({ changed: 1, ids: [ids['CVE-2026-1004']] });
+
+    /* Active = open + in progress; the rest have their own filter. */
+    list = (await admin.req('GET', '/api/risk/findings')).body.findings;
+    expect(list.map((f: any) => f.vulnId).sort()).toEqual(['CVE-2026-1001', 'CVE-2026-1002']);
+    const accepted = (await admin.req('GET', '/api/risk/findings?status=accepted')).body.findings;
+    expect(accepted[0]).toMatchObject({ vulnId: 'CVE-2026-1003', acceptedUntil: until, statusNote: 'legacy box', slaState: 'none' });
+    expect((await admin.req('GET', '/api/risk/findings?status=all')).body.total).toBe(4);
+
+    /* History, with who did it. */
+    const ev = (await member.req('GET', `/api/risk/findings/${ids['CVE-2026-1001']}/events`)).body.events;
+    expect(ev.map((e: any) => [e.type, e.toValue, e.username])).toEqual([['status', 'in_progress', 'slao'], ['assign', 'slao', 'slao']]);
+    expect(ev[0].note).toBe('patching Monday');
+    expect((await admin.req('GET', '/api/risk/activity')).body.events.length).toBe(4);
+    const otherAdmin = new Client();
+    await otherAdmin.login('oslaa', PW);
+    expect((await otherAdmin.req('GET', `/api/risk/findings/${ids['CVE-2026-1001']}/events`)).status).toBe(404);
+    expect((await otherAdmin.req('PATCH', `/api/risk/findings/${ids['CVE-2026-1001']}`, { status: 'open' })).status).toBe(404);
+
+    /* SLA: without EPSS these rank medium (90 days); 100 days old = overdue. */
+    db.prepare(`UPDATE asset_findings SET first_seen_at = datetime('now', '-100 days') WHERE tenant_id = ?`).run(tenantId);
+    risk = (await admin.req('GET', '/api/risk')).body;
+    expect(risk.sla.metrics).toMatchObject({ tracked: 2, overdue: 2, withinSla: 0 });
+    expect(risk.assets[0].overdue).toBe(2);
+    const late = (await admin.req('GET', '/api/risk/findings?overdue=1')).body.findings;
+    expect(late).toHaveLength(2);
+    expect(late[0].slaDaysLeft).toBeLessThan(0);
+
+    /* The SLA is the admin's call and is validated. */
+    expect((await oper.req('PUT', '/api/risk/sla', { kev: 7, critical: 15, high: 30, medium: 120, low: null })).status).toBe(403);
+    expect((await admin.req('PUT', '/api/risk/sla', { kev: 0, critical: 15, high: 30, medium: 120 })).status).toBe(400);
+    expect((await admin.req('PUT', '/api/risk/sla', { kev: 7, critical: 15, high: 30, medium: 120, low: '' })).body.policy).toEqual({ kev: 7, critical: 15, high: 30, medium: 120, low: null });
+    expect((await admin.req('GET', '/api/risk')).body.sla.metrics.overdue).toBe(0);
+    await admin.req('PUT', '/api/risk/sla', { kev: 7, critical: 15, high: 30, medium: 90, low: null });
+
+    /* Digests: accepted and false positives are not sent; overdue ones are
+       reminded (with their owner) when the digest has something to send. */
+    const ch = await admin.req('POST', '/api/channels', { name: 'SLA', type: 'rocketchat', webhookUrl: hookUrl, minSeverity: 'low', includeAssets: true, schedule: { type: 'interval', intervalHours: 6 } });
+    expect(ch.status).toBe(201);
+    received.length = 0;
+    const run = await admin.req('POST', `/api/channels/${ch.body.channel.id}/run`);
+    expect(run.body.status).toBe('sent');
+    const text = received[0].body.text.replace(/\\/g, '');
+    expect(text).toContain('VULNERABILIDADES EN TUS ACTIVOS (2)');
+    expect(text).not.toContain('CVE-2026-1003');
+    expect(text).not.toContain('CVE-2026-1004');
+    expect(text).toContain('FUERA DE SLA DE REMEDIACIÓN (2)');
+    expect(text).toMatch(/Fuera de SLA hace \d+ días/);
+    expect(text).toContain('Responsable: slao');
+    expect(text).toContain('Responsable: sin responsable');
+    /* Nothing new: overdue findings alone do not trigger a digest. */
+    expect((await admin.req('POST', `/api/channels/${ch.body.channel.id}/run`)).body.status).toBe('skipped');
+
+    /* Fixed → resolved (and counted as resolved late); when it comes back
+       whoever was on it has to look again. */
+    setOsv.run('["CVE-2026-1002","CVE-2026-1003","CVE-2026-1004"]', srv.id);
+    await refreshFindings(tenantId);
+    risk = (await admin.req('GET', '/api/risk')).body;
+    expect(risk.sla.metrics).toMatchObject({ resolved: 1, resolvedOnTime: 0 });
+    expect(risk.sla.metrics.mttrDays).toBeGreaterThanOrEqual(99);
+    setOsv.run('["CVE-2026-1001","CVE-2026-1002","CVE-2026-1003","CVE-2026-1004"]', srv.id);
+    await refreshFindings(tenantId);
+    const back = db.prepare(`SELECT status, resolved_at, assignee_id FROM asset_findings WHERE id = ?`).get(ids['CVE-2026-1001']) as any;
+    expect(back).toMatchObject({ status: 'open', resolved_at: null, assignee_id: opId });
+    const types = (await admin.req('GET', `/api/risk/findings/${ids['CVE-2026-1001']}/events`)).body.events.map((e: any) => e.type);
+    expect(types).toEqual(['status', 'assign', 'resolved', 'reappeared']);
+    /* Accepted and false positive keep their decision across scans. */
+    expect((db.prepare(`SELECT status FROM asset_findings WHERE id = ?`).get(ids['CVE-2026-1004']) as any).status).toBe('false_positive');
+
+    /* An expired acceptance reopens the finding. */
+    db.prepare(`UPDATE asset_findings SET accepted_until = '2020-01-01' WHERE id = ?`).run(ids['CVE-2026-1003']);
+    await runFindingsJob();
+    const reopened = db.prepare(`SELECT status, accepted_until FROM asset_findings WHERE id = ?`).get(ids['CVE-2026-1003']) as any;
+    expect(reopened).toEqual({ status: 'open', accepted_until: null });
+    const last = (await admin.req('GET', `/api/risk/findings/${ids['CVE-2026-1003']}/events`)).body.events.at(-1);
+    expect(last).toMatchObject({ type: 'expired', toValue: 'open', note: 'legacy box' });
+
+    /* Deleting a user leaves their findings unassigned. */
+    expect((await admin.req('DELETE', `/api/users/${opId}`)).status).toBe(200);
+    expect((db.prepare(`SELECT assignee_id FROM asset_findings WHERE id = ?`).get(ids['CVE-2026-1001']) as any).assignee_id).toBeNull();
+    expect((await admin.req('GET', '/api/risk/assignees')).body.users.map((u: any) => u.username).sort()).toEqual(['slaa', 'slam']);
+
+    setCveTransport(null);
+    setIntelTransport(null);
+  });
+});

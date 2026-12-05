@@ -12,6 +12,9 @@ import { sqliteTable, integer, real, text, index, uniqueIndex, primaryKey, check
 
 const now = sql`CURRENT_TIMESTAMP`;
 
+export const FINDING_STATUSES = ['open', 'in_progress', 'accepted', 'false_positive'] as const;
+export type FindingStatus = (typeof FINDING_STATUSES)[number];
+
 /* ------------------------------------------------------------------ */
 /*  Shared news corpus                                                 */
 /* ------------------------------------------------------------------ */
@@ -71,6 +74,13 @@ export const tenants = sqliteTable('tenants', {
   aiModel: text('ai_model'),
   aiKey: text('ai_key'),
   aiBaseUrl: text('ai_base_url'),
+  /* Remediation SLA in days per risk priority (KEV has its own clock);
+     null = no deadline for that band. See services/vuln/sla.ts. */
+  slaKevDays: integer('sla_kev_days').default(7),
+  slaCriticalDays: integer('sla_critical_days').default(15),
+  slaHighDays: integer('sla_high_days').default(30),
+  slaMediumDays: integer('sla_medium_days').default(90),
+  slaLowDays: integer('sla_low_days'),
   active: integer('active', { mode: 'boolean' }).notNull().default(true),
   createdAt: text('created_at').default(now),
 }, (t) => [
@@ -491,13 +501,50 @@ export const assetFindings = sqliteTable('asset_findings', {
   firstSeenAt: text('first_seen_at').notNull(),
   lastSeenAt: text('last_seen_at').notNull(),
   resolvedAt: text('resolved_at'),
+  /* Remediation workflow (people), independent of resolvedAt (the scans):
+       open            to do
+       in_progress     someone is on it
+       accepted        risk accepted until acceptedUntil (then back to open)
+       false_positive  does not apply to this asset
+     A finding the scans no longer see is "resolved" whatever its status. */
+  status: text('status', { enum: FINDING_STATUSES }).notNull().default('open'),
+  statusNote: text('status_note'),
+  acceptedUntil: text('accepted_until'),
+  statusChangedAt: text('status_changed_at'),
+  assigneeId: integer('assignee_id').references((): AnySQLiteColumn => users.id, { onDelete: 'set null' }),
 }, (t) => [
   uniqueIndex('idx_asset_findings_asset_vuln').on(t.assetId, t.vulnId),
   index('idx_asset_findings_tenant').on(t.tenantId, t.resolvedAt),
   index('idx_asset_findings_cve').on(t.cveId),
+  index('idx_asset_findings_assignee').on(t.assigneeId),
+  /* No CHECK on status: adding one would rebuild the table; the API
+     validates it (riskController.parseChange). */
 ]);
 
 export type AssetFindingRow = typeof assetFindings.$inferSelect;
+
+/* Who changed what on a finding, and what the scans did to it: evidence
+   for audits. Usernames are copied so the trail survives deleted users. */
+export const FINDING_EVENT_TYPES = ['status', 'assign', 'resolved', 'reappeared', 'expired'] as const;
+export type FindingEventType = (typeof FINDING_EVENT_TYPES)[number];
+
+export const findingEvents = sqliteTable('finding_events', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: integer('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  findingId: integer('finding_id').notNull().references(() => assetFindings.id, { onDelete: 'cascade' }),
+  type: text('type', { enum: FINDING_EVENT_TYPES }).notNull(),
+  fromValue: text('from_value'),
+  toValue: text('to_value'),
+  note: text('note'),
+  userId: integer('user_id').references((): AnySQLiteColumn => users.id, { onDelete: 'set null' }),
+  username: text('username'),
+  createdAt: text('created_at').notNull().default(now),
+}, (t) => [
+  index('idx_finding_events_finding').on(t.findingId, t.createdAt),
+  index('idx_finding_events_tenant').on(t.tenantId, t.createdAt),
+]);
+
+export type FindingEventRow = typeof findingEvents.$inferSelect;
 
 /* Which findings a channel already delivered (digest or urgent alert). */
 export const channelSentFindings = sqliteTable('channel_sent_findings', {

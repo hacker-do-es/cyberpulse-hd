@@ -12,10 +12,11 @@ import { config } from '../../config';
 import type { AssetFindingRow } from '../../db/schema';
 import { cveRepository } from '../../repositories/cveRepository';
 import { findingRepository, type FindingDraft, type OpenFinding } from '../../repositories/findingRepository';
-import { toSqlUtc } from '../schedule';
+import { fromSqlUtc, toSqlUtc } from '../schedule';
 import { getStackNewsWithAssets } from '../stackNews';
 import { requestCves } from './cveSync';
-import { priorityOf, priorityRank, riskScore, severityFromCvss, type Priority } from './risk';
+import { PRIORITIES, priorityOf, priorityRank, riskScore, severityFromCvss, type Priority } from './risk';
+import { deadline, isActionable, slaInfo, type SlaInfo, type SlaPolicy } from './sla';
 
 const CVE_RE = /^CVE-\d{4}-\d{4,7}$/;
 
@@ -144,6 +145,7 @@ export async function refreshFindings(tenantId: number, now = new Date()): Promi
 export interface RankedFinding extends AssetFindingRow {
   asset: OpenFinding['asset'];
   kev: boolean;
+  kevAdded: string | null;
   kevDue: string | null;
   kevRansomware: boolean;
   epss: number | null;
@@ -160,6 +162,7 @@ export function rank(f: OpenFinding): RankedFinding {
   return {
     ...rest,
     kev,
+    kevAdded: intel?.kevAdded ?? null,
     kevDue: intel?.kevDue ?? null,
     kevRansomware: !!intel?.kevRansomware,
     epss,
@@ -213,4 +216,72 @@ export function assetRisks(ranked: RankedFinding[]): AssetRisk[] {
     }
   }
   return Array.from(by.values()).sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || b.score - a.score || b.kev - a.kev || b.findings - a.findings);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Remediation SLA                                                    */
+/* ------------------------------------------------------------------ */
+
+export type TrackedFinding = RankedFinding & { sla: SlaInfo };
+
+export function withSla(ranked: RankedFinding[], policy: SlaPolicy, now = new Date()): TrackedFinding[] {
+  return ranked.map((f) => ({ ...f, sla: slaInfo(f, policy, now) }));
+}
+
+/* Findings someone has to fix (open or in progress). */
+export function actionable<T extends Pick<RankedFinding, 'status' | 'resolvedAt'>>(list: T[]): T[] {
+  return list.filter(isActionable);
+}
+
+export interface SlaMetrics {
+  /* Open / in progress with a deadline, and how many of those are late. */
+  tracked: number;
+  overdue: number;
+  soon: number;
+  /* Share of tracked findings not overdue (null with none tracked). */
+  withinSla: number | null;
+  /* Over the window: resolved findings and the share fixed in time. */
+  resolved: number;
+  resolvedOnTime: number | null;
+  /* Mean days from detection to resolution, overall and per priority. */
+  mttrDays: number | null;
+  mttrByPriority: Record<Priority, number | null>;
+  windowDays: number;
+}
+
+const DAY = 86_400_000;
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+export function slaMetrics(open: TrackedFinding[], resolved: RankedFinding[], policy: SlaPolicy, windowDays: number): SlaMetrics {
+  const tracked = open.filter((f) => f.sla.state !== 'none');
+  const overdue = tracked.filter((f) => f.sla.state === 'overdue').length;
+  /* Accepted risks and false positives that later disappeared say nothing
+     about how fast the team fixes things. */
+  const fixed = resolved.filter((f) => f.status === 'open' || f.status === 'in_progress');
+  let judged = 0;
+  let onTime = 0;
+  const spans: Record<Priority, number[]> = { critical: [], high: [], medium: [], low: [] };
+  for (const f of fixed) {
+    const at = fromSqlUtc(f.resolvedAt!);
+    const first = fromSqlUtc(f.firstSeenAt);
+    spans[f.priority].push(Math.max(0, at.getTime() - first.getTime()) / DAY);
+    const d = deadline(f, policy);
+    if (d) {
+      judged++;
+      if (at <= d.due) onTime++;
+    }
+  }
+  const all = PRIORITIES.flatMap((p) => spans[p]);
+  const mean = (xs: number[]) => (xs.length ? round1(xs.reduce((a, b) => a + b, 0) / xs.length) : null);
+  return {
+    tracked: tracked.length,
+    overdue,
+    soon: tracked.filter((f) => f.sla.state === 'soon').length,
+    withinSla: tracked.length ? round1(((tracked.length - overdue) / tracked.length) * 100) : null,
+    resolved: fixed.length,
+    resolvedOnTime: judged ? round1((onTime / judged) * 100) : null,
+    mttrDays: mean(all),
+    mttrByPriority: { critical: mean(spans.critical), high: mean(spans.high), medium: mean(spans.medium), low: mean(spans.low) },
+    windowDays,
+  };
 }

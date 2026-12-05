@@ -3,7 +3,7 @@ import { decryptSecret } from '../lib/crypto';
 import { channelRepository, deliveryRepository } from '../repositories/channelRepository';
 import { tenantRepository } from '../repositories/tenantRepository';
 import { AiError } from '../services/ai';
-import { aiSummary, digestEmail, digestText, emptyStats, findingsSection, isVerifiedOnly, selectCandidates, selectFindings, testEmail, testText, withAssets } from '../services/digest';
+import { aiSummary, digestEmail, digestText, emptyStats, findingsSection, isVerifiedOnly, overdueSection, selectCandidates, selectFindings, selectOverdue, testEmail, testText, withAssets } from '../services/digest';
 import { findingRepository } from '../repositories/findingRepository';
 import { assetRepository } from '../repositories/assetRepository';
 import { MailError, sendEmail, summarizeReport } from '../services/mail/send';
@@ -24,6 +24,8 @@ export interface RunResult {
 }
 
 const running = new Set<number>();
+/* Overdue findings listed in a digest; the rest are counted. */
+const OVERDUE_MAX_ITEMS = 10;
 
 export async function runChannelDigest(channelId: number, trigger: 'schedule' | 'manual'): Promise<RunResult> {
   if (running.has(channelId)) return { status: 'skipped', articleCount: 0, detail: 'Already running' };
@@ -76,6 +78,12 @@ async function buildAndSend(channel: ChannelRow, tenant: TenantRow, now: Date): 
      client asset names are not sent to the AI provider. */
   const items = channel.includeAssets ? withAssets(selected, assetLinks) : selected;
 
+  /* Overdue findings ride along as a reminder; they never trigger a
+     digest on their own (an hourly channel would repeat them all day). */
+  const late = channel.includeFindings ? selectOverdue(channel, tenant, now) : [];
+  const owners = new Map(findingRepository.assignees(tenant.id).map((u) => [u.id, u.displayName || u.username]));
+  const overdue = overdueSection(tenant.language, late.slice(0, OVERDUE_MAX_ITEMS), late.length, channel.includeAssets, owners);
+
   let summary: string | null = null;
   let aiNote = '';
   if (channel.useAi && selected.length) {
@@ -90,12 +98,12 @@ async function buildAndSend(channel: ChannelRow, tenant: TenantRow, now: Date): 
   let deliveredTo = '';
   try {
     if (channel.type === 'email') {
-      const report = await sendEmail(parseStoredTarget(decryptSecret(channel.webhookUrl)), digestEmail(channel, tenant, items, summary, findings));
+      const report = await sendEmail(parseStoredTarget(decryptSecret(channel.webhookUrl)), digestEmail(channel, tenant, items, summary, findings, overdue));
       /* Nobody got it: retry these articles next time. */
       if (report.sent.length === 0) return { status: 'error', articleCount: items.length + picked.length, detail: summarizeReport(report) };
       deliveredTo = ` to ${summarizeReport(report)}`;
     } else {
-      await deliver(channel.type, decryptSecret(channel.webhookUrl), digestText(channel, tenant, items, summary, findings));
+      await deliver(channel.type, decryptSecret(channel.webhookUrl), digestText(channel, tenant, items, summary, findings, overdue));
     }
   } catch (err: any) {
     return { status: 'error', articleCount: items.length + picked.length, detail: String(err?.message || err) };
@@ -103,7 +111,8 @@ async function buildAndSend(channel: ChannelRow, tenant: TenantRow, now: Date): 
 
   channelRepository.markSent(channel.id, items.map((i) => i.id), toSqlUtc(now));
   findingRepository.markSent(channel.id, eligible.map((f) => f.id));
-  const findingNote = eligible.length ? ` and ${picked.length} findings${eligible.length > picked.length ? ` (+${eligible.length - picked.length} counted)` : ''}` : '';
+  const findingNote = (eligible.length ? ` and ${picked.length} findings${eligible.length > picked.length ? ` (+${eligible.length - picked.length} counted)` : ''}` : '')
+    + (late.length ? `, ${late.length} past the SLA` : '');
   return { status: 'sent', articleCount: items.length + picked.length, detail: `Delivered ${items.length} articles${findingNote}${deliveredTo}${aiNote}` };
 }
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { likelihood, priorityOf, riskScore, severityFromCvss } from '../services/vuln/risk';
 import { parseEpss, parseKev } from '../services/vuln/intel';
 import { exploitBadges, labelsFor } from '../services/digest';
+import { deadline, parseSla, slaInfo } from '../services/vuln/sla';
 
 describe('risk score', () => {
   it('weighs exploitation and asset criticality, not just CVSS', () => {
@@ -60,5 +61,39 @@ describe('threat intel feeds', () => {
     expect(exploitBadges(es, true, true, 0.34, '2026-12-22')).toEqual(['Explotada activamente (CISA KEV)', 'usada en ransomware', 'CISA: corregir antes del 2026-12-22', 'EPSS 34%']);
     expect(exploitBadges(labelsFor('en'), false, false, 0.042, null)).toEqual(['EPSS 4.2%']);
     expect(exploitBadges(es, false, true, 0.005, '2026-01-01')).toEqual([]);
+  });
+});
+
+describe('remediation SLA', () => {
+  const policy = { kev: 7, critical: 15, high: 30, medium: 90, low: null };
+  const base = { priority: 'critical' as const, kev: false, kevAdded: null, firstSeenAt: '2026-12-01 00:00:00', status: 'open', resolvedAt: null };
+
+  it('gives each priority its deadline, and KEV its own clock from when CISA listed it', () => {
+    expect(deadline(base, policy)!.due.toISOString()).toBe('2026-12-16T00:00:00.000Z');
+    expect(deadline({ ...base, priority: 'low' }, policy)).toBeNull();
+    /* Exploited since before we saw it: 7 days from first seen. */
+    expect(deadline({ ...base, kev: true, kevAdded: '2025-01-01' }, policy)!.due.toISOString()).toBe('2026-12-08T00:00:00.000Z');
+    /* Listed later: 7 days from the listing, unless the band is sooner. */
+    expect(deadline({ ...base, priority: 'high', kev: true, kevAdded: '2026-12-20' }, policy)!.due.toISOString()).toBe('2026-12-27T00:00:00.000Z');
+    expect(deadline({ ...base, kev: true, kevAdded: '2026-12-20' }, policy)!.due.toISOString()).toBe('2026-12-16T00:00:00.000Z');
+    expect(deadline({ ...base, priority: 'low', kev: true, kevAdded: null }, policy)!.due.toISOString()).toBe('2026-12-08T00:00:00.000Z');
+  });
+
+  it('says ok, soon or overdue, and nothing for findings nobody has to fix', () => {
+    const at = (d: string) => new Date(`${d}T12:00:00Z`);
+    expect(slaInfo(base, policy, at('2026-12-05'))).toMatchObject({ state: 'ok', daysLeft: 10 });
+    expect(slaInfo(base, policy, at('2026-12-14'))).toMatchObject({ state: 'soon', daysLeft: 1 });
+    expect(slaInfo(base, policy, at('2026-12-18'))).toMatchObject({ state: 'overdue', daysLeft: -3 });
+    expect(slaInfo({ ...base, status: 'in_progress' }, policy, at('2026-12-18')).state).toBe('overdue');
+    for (const status of ['accepted', 'false_positive']) expect(slaInfo({ ...base, status }, policy, at('2026-12-18')).state).toBe('none');
+    expect(slaInfo({ ...base, resolvedAt: '2026-12-10 00:00:00' }, policy, at('2026-12-18')).state).toBe('none');
+  });
+
+  it('validates the policy', () => {
+    expect(parseSla({ kev: '7', critical: 15, high: 30, medium: 90, low: '' })).toEqual({ kev: 7, critical: 15, high: 30, medium: 90, low: null });
+    expect(typeof parseSla({ kev: 1.5 })).toBe('string');
+    expect(typeof parseSla({ critical: 0 })).toBe('string');
+    expect(typeof parseSla({ high: 4000 })).toBe('string');
+    expect(typeof parseSla(null)).toBe('string');
   });
 });

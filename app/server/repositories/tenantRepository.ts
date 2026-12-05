@@ -3,7 +3,8 @@ import { getDb } from '../db/client';
 import { channels, techStack, tenants, users, type TenantRow } from '../db/schema';
 
 export type TenantUpdate = Partial<Pick<TenantRow,
-  'name' | 'language' | 'timezone' | 'aiProvider' | 'aiModel' | 'aiKey' | 'aiBaseUrl' | 'active'>>;
+  'name' | 'language' | 'timezone' | 'aiProvider' | 'aiModel' | 'aiKey' | 'aiBaseUrl' | 'active'
+  | 'slaKevDays' | 'slaCriticalDays' | 'slaHighDays' | 'slaMediumDays' | 'slaLowDays'>>;
 
 const byName = sql`${tenants.name} COLLATE NOCASE`;
 

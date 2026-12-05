@@ -44,7 +44,7 @@ export type Permission =
   | 'platform.tenants' | 'platform.feeds' | 'platform.logs' | 'platform.switchTenant' | 'platform.users'
   | 'inventory.read' | 'inventory.write' | 'channels.read' | 'channels.run' | 'channels.manage'
   | 'settings.manage' | 'agents.tokens' | 'users.manage' | 'content.generate'
-  | 'linkedin.connect' | 'linkedin.approve' | 'integrations.github';
+  | 'linkedin.connect' | 'linkedin.approve' | 'integrations.github' | 'risk.accept';
 
 export interface Me {
   user: { id: number; username: string; displayName: string | null; role: Role; totpEnabled: boolean };
@@ -656,10 +656,33 @@ export interface AssetRiskRow {
   kev: number;
   byPriority: Record<RiskPriority, number>;
   top: { vulnId: string; technology: string | null; version: string | null; fixedIn: string | null; kev: boolean; epss: number | null; cvss: number | null; score: number } | null;
+  overdue: number;
+}
+
+export type FindingStatus = 'open' | 'in_progress' | 'accepted' | 'false_positive';
+export type FindingStatusFilter = 'active' | 'all' | FindingStatus;
+export type SlaState = 'none' | 'ok' | 'soon' | 'overdue';
+
+export interface SlaPolicy { kev: number | null; critical: number | null; high: number | null; medium: number | null; low: number | null }
+
+export interface SlaMetrics {
+  tracked: number;
+  overdue: number;
+  soon: number;
+  withinSla: number | null;
+  resolved: number;
+  resolvedOnTime: number | null;
+  mttrDays: number | null;
+  mttrByPriority: Record<RiskPriority, number | null>;
+  windowDays: number;
 }
 
 export interface RiskOverview {
-  summary: { findings: number; assets: number; kev: number; kevAssets: number; byPriority: Record<RiskPriority, number> };
+  summary: {
+    findings: number; assets: number; kev: number; kevAssets: number; byPriority: Record<RiskPriority, number>;
+    byStatus: Record<FindingStatus, number>; unassigned: number;
+  };
+  sla: { policy: SlaPolicy; metrics: SlaMetrics };
   intel: { count: number; updatedAt: string | null };
   refreshing: boolean;
   assets: AssetRiskRow[];
@@ -687,17 +710,57 @@ export interface RiskFinding {
   priority: RiskPriority;
   url: string | null;
   firstSeenAt: string;
+  resolvedAt: string | null;
+  status: FindingStatus;
+  statusNote: string | null;
+  acceptedUntil: string | null;
+  statusChangedAt: string | null;
+  assigneeId: number | null;
+  slaDueAt: string | null;
+  slaState: SlaState;
+  slaDaysLeft: number | null;
 }
+
+export interface FindingChange {
+  status?: FindingStatus;
+  note?: string | null;
+  acceptedUntil?: string | null;
+  assigneeId?: number | null;
+}
+
+export interface FindingEvent {
+  id: number;
+  type: 'status' | 'assign' | 'resolved' | 'reappeared' | 'expired';
+  fromValue: string | null;
+  toValue: string | null;
+  note: string | null;
+  username: string | null;
+  createdAt: string;
+  vulnId?: string;
+  assetName?: string;
+}
+
+export interface Assignee { id: number; username: string; displayName: string | null; role: Role }
 
 export const riskApi = {
   overview: () => call<RiskOverview>('GET', '/api/risk'),
-  findings: (q: { assetId?: number; priority?: RiskPriority; kev?: boolean } = {}) => {
+  findings: (q: { assetId?: number; priority?: RiskPriority; kev?: boolean; status?: FindingStatusFilter; assignee?: string; overdue?: boolean } = {}) => {
     const p = new URLSearchParams();
     if (q.assetId) p.set('assetId', String(q.assetId));
     if (q.priority) p.set('priority', q.priority);
     if (q.kev) p.set('kev', '1');
+    if (q.status && q.status !== 'active') p.set('status', q.status);
+    if (q.assignee) p.set('assignee', q.assignee);
+    if (q.overdue) p.set('overdue', '1');
     const qs = p.toString();
     return call<{ total: number; findings: RiskFinding[] }>('GET', `/api/risk/findings${qs ? `?${qs}` : ''}`);
   },
   refresh: () => call<{ started: true }>('POST', '/api/risk/refresh'),
+  update: (id: number, change: FindingChange) => call<{ changed: number; ids: number[] }>('PATCH', `/api/risk/findings/${id}`, change),
+  bulkUpdate: (ids: number[], change: FindingChange) => call<{ changed: number; ids: number[] }>('POST', '/api/risk/findings/bulk', { ids, ...change }),
+  events: (id: number) => call<{ events: FindingEvent[] }>('GET', `/api/risk/findings/${id}/events`).then((r) => r.events),
+  activity: () => call<{ events: FindingEvent[] }>('GET', '/api/risk/activity').then((r) => r.events),
+  assignees: () => call<{ users: Assignee[] }>('GET', '/api/risk/assignees').then((r) => r.users),
+  sla: () => call<{ policy: SlaPolicy; defaults: SlaPolicy }>('GET', '/api/risk/sla'),
+  updateSla: (policy: SlaPolicy) => call<{ policy: SlaPolicy }>('PUT', '/api/risk/sla', policy),
 };

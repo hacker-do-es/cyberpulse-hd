@@ -57,6 +57,8 @@ export interface DigestMessage {
   footer: string;
   labels: ReportLabels;
   findings?: FindingsSection;
+  /* Findings past the remediation SLA (a reminder). */
+  overdue?: FindingsSection;
 }
 
 const SEVERITY_UNICODE: Record<string, string> = { critical: '🔴', high: '🟠', medium: '🟡', low: '🟢' };
@@ -216,9 +218,9 @@ export function renderMessage(type: ChannelType, msg: DigestMessage): { text: st
       lines.push(...renderItem(type, st, it, msg.labels));
     });
   }
-  const f = msg.findings;
-  if (f && f.items.length) {
-    lines.push('', `${RULE} 🎯 ${st.bold(st.esc(`${f.heading.toUpperCase()} (${f.items.length + f.more})`))} ${RULE}`);
+  for (const [f, icon] of [[msg.findings, '🎯'], [msg.overdue, '⏰']] as const) {
+    if (!f || !f.items.length) continue;
+    lines.push('', `${RULE} ${icon} ${st.bold(st.esc(`${f.heading.toUpperCase()} (${f.items.length + f.more})`))} ${RULE}`);
     f.items.forEach((it, i) => {
       if (i > 0) lines.push('');
       lines.push(...renderItem(type, st, it, msg.labels));

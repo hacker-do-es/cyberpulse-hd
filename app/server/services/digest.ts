@@ -11,7 +11,8 @@ import { affectedAssetIds, articleCves, evaluateArticle, type ArticleVuln } from
 import type { FindingsSection, ReportItem, Tier } from './reportLayout';
 import { intelRepository } from '../repositories/intelRepository';
 import { findingRepository } from '../repositories/findingRepository';
-import { rankedFindings, type RankedFinding } from './vuln/findings';
+import { actionable, rankedFindings, withSla, type RankedFinding, type TrackedFinding } from './vuln/findings';
+import { slaOf } from './vuln/sla';
 import { priorityRank } from './vuln/risk';
 import { renderMessage, renderTestPreview, type DigestItem, renderPlain } from './webhooks';
 import { renderEmailHtml, renderEmailText, type EmailDigest } from './mail/render';
@@ -61,6 +62,12 @@ const LABELS = {
     ransomware: 'usada en ransomware',
     kevDue: (d: string) => `CISA: corregir antes del ${d}`,
     sources: { osv: 'OSV', dependabot: 'Dependabot', news: 'Noticias' } as Record<string, string>,
+    overdue: 'Fuera de SLA de remediación',
+    overdueMore: (n: number) => `Y ${n} ${n === 1 ? 'vulnerabilidad más' : 'vulnerabilidades más'} fuera de SLA: ver la pestaña Riesgo de CyberPulse.`,
+    overdueBy: (d: number) => `Fuera de SLA hace ${d} ${d === 1 ? 'día' : 'días'}`,
+    inProgress: 'en curso',
+    owner: 'Responsable',
+    unassigned: 'sin responsable',
   },
   en: {
     heading: (tenant: string, n: number) => `Hacker-Do CyberPulse · ${tenant} · ${n} security ${n === 1 ? 'update' : 'updates'} for your stack`,
@@ -86,6 +93,12 @@ const LABELS = {
     ransomware: 'used in ransomware',
     kevDue: (d: string) => `CISA: fix by ${d}`,
     sources: { osv: 'OSV', dependabot: 'Dependabot', news: 'News' } as Record<string, string>,
+    overdue: 'Past the remediation SLA',
+    overdueMore: (n: number) => `And ${n} more ${n === 1 ? 'vulnerability' : 'vulnerabilities'} past the SLA: see the Risk tab in CyberPulse.`,
+    overdueBy: (d: number) => `${d} ${d === 1 ? 'day' : 'days'} past the SLA`,
+    inProgress: 'in progress',
+    owner: 'Owner',
+    unassigned: 'no owner',
   },
 } as const;
 
@@ -352,6 +365,30 @@ export function findingItem(f: RankedFinding, labels: Labels, includeAssets: boo
   };
 }
 
+/* Findings past their remediation deadline that pass the channel's
+   filters, most overdue first. Sent with every digest until fixed,
+   accepted or marked a false positive. */
+export function selectOverdue(channel: ChannelRow, tenant: TenantRow, now = new Date()): TrackedFinding[] {
+  const maxRank = PRIORITY_FOR_SEVERITY[channel.minSeverity] ?? 3;
+  const minCrit = channel.minAssetCriticality ? criticalityRank(channel.minAssetCriticality) : -1;
+  return withSla(actionable(rankedFindings(findingRepository.open(channel.tenantId))), slaOf(tenant), now)
+    .filter((f) => f.sla.state === 'overdue' && priorityRank(f.priority) <= maxRank && criticalityRank(f.asset.criticality) >= minCrit)
+    .sort((a, b) => (a.sla.daysLeft ?? 0) - (b.sla.daysLeft ?? 0) || b.score - a.score);
+}
+
+export function overdueSection(language: string | undefined, picked: TrackedFinding[], eligible: number, includeAssets: boolean, owners: Map<number, string>): FindingsSection | undefined {
+  if (!picked.length) return undefined;
+  const labels = labelsFor(language);
+  const more = eligible - picked.length;
+  const items = picked.map((f) => {
+    const item = findingItem(f, labels, includeAssets);
+    const owner = f.assigneeId !== null ? owners.get(f.assigneeId) : undefined;
+    const state = [f.status === 'in_progress' ? labels.inProgress : null, `${labels.owner}: ${owner ?? labels.unassigned}`].filter(Boolean).join(' · ');
+    return { ...item, source: `${item.source} · ${state}`, exploit: [labels.overdueBy(-(f.sla.daysLeft ?? 0)), ...(item.exploit ?? [])] };
+  });
+  return { heading: labels.overdue, items, more, moreLabel: labels.overdueMore(more) };
+}
+
 export function findingsSection(language: string | undefined, picked: RankedFinding[], eligible: number, includeAssets: boolean): FindingsSection | undefined {
   if (!picked.length) return undefined;
   const labels = labelsFor(language);
@@ -425,7 +462,7 @@ export async function aiSummary(tenantId: number, language: string, items: Candi
 /*  Messages                                                           */
 /* ------------------------------------------------------------------ */
 
-export function digestText(channel: ChannelRow, tenant: Pick<TenantRow, 'name' | 'language'>, items: Candidate[], summary: string | null, findings?: FindingsSection): string {
+export function digestText(channel: ChannelRow, tenant: Pick<TenantRow, 'name' | 'language'>, items: Candidate[], summary: string | null, findings?: FindingsSection, overdue?: FindingsSection): string {
   const labels = labelsFor(tenant.language);
   const digestItems: DigestItem[] = items.map((i) => toReportItem(i, labels));
   const count = items.length + (findings ? findings.items.length + findings.more : 0);
@@ -436,6 +473,7 @@ export function digestText(channel: ChannelRow, tenant: Pick<TenantRow, 'name' |
     footer: footer(channel, labels),
     labels: reportLabels(labels),
     findings,
+    overdue,
   }).text;
 }
 
@@ -501,12 +539,13 @@ function toEmail(d: EmailDigest): OutgoingEmail {
   return { subject: d.subject, html: renderEmailHtml(d), text: renderEmailText(d) };
 }
 
-export function digestEmail(channel: EmailBranding, tenant: Pick<TenantRow, 'name' | 'language'>, items: Candidate[], summary: string | null, findings?: FindingsSection): OutgoingEmail {
+export function digestEmail(channel: EmailBranding, tenant: Pick<TenantRow, 'name' | 'language'>, items: Candidate[], summary: string | null, findings?: FindingsSection, overdue?: FindingsSection): OutgoingEmail {
   const count = items.length + (findings ? findings.items.length + findings.more : 0);
   return toEmail(emailDigest(channel, tenant, count, {
     summary,
     items: items.map((i) => toReportItem(i, labelsFor(tenant.language))),
     findings,
+    overdue,
   }));
 }
 
