@@ -106,6 +106,7 @@ export function apiRouter(appVersion: string): express.Router {
   api.get('/risk/assignees', ...tenantCan('inventory.read'), handle(riskController.assignees));
   api.get('/risk/activity', ...tenantCan('inventory.read'), handle(riskController.activity));
   api.get('/risk/sla', ...tenantCan('inventory.read'), handle(riskController.getSla));
+  api.get('/risk/report', ...tenantCan('inventory.read'), sendLimiter, handle(riskController.report));
   api.put('/risk/sla', ...tenantCan('risk.accept'), writeLimiter, handle(riskController.updateSla));
   api.post('/risk/findings/bulk', ...tenantCan('inventory.write'), writeLimiter, handle(riskController.bulkUpdate));
   api.get('/risk/findings/:id/events', ...tenantCan('inventory.read'), handle(riskController.events));
@@ -135,6 +136,7 @@ export function apiRouter(appVersion: string): express.Router {
   api.delete('/channels/:id', ...tenantCan('channels.manage'), writeLimiter, handle(channelController.remove));
   api.post('/channels/:id/test', ...tenantCan('channels.run'), sendLimiter, handle(channelController.test));
   api.post('/channels/:id/run', ...tenantCan('channels.run'), sendLimiter, handle(channelController.run));
+  api.post('/channels/:id/report', ...tenantCan('channels.run'), sendLimiter, handle(channelController.sendReport));
   api.get('/channels/:id/deliveries', ...tenantCan('channels.read'), handle(channelController.deliveries));
 
   /* Company: users */

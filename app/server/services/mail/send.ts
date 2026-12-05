@@ -21,6 +21,8 @@ export interface OutgoingEmail {
   subject: string;
   html: string;
   text: string;
+  /* e.g. the monthly report PDF. */
+  attachments?: Array<{ filename: string; content: Buffer; contentType: string }>;
 }
 
 export interface SendReport {
@@ -90,6 +92,7 @@ export async function sendEmail(target: EmailTarget, mail: OutgoingEmail): Promi
           subject: mail.subject,
           html: mail.html,
           text: mail.text,
+          ...(mail.attachments?.length ? { attachments: mail.attachments } : {}),
           headers: { 'Auto-Submitted': 'auto-generated', 'X-Auto-Response-Suppress': 'All' },
         });
         report.sent.push(to);

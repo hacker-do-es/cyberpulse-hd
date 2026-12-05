@@ -81,6 +81,18 @@ export const channelRepository = {
       .all().map((r) => r.id);
   },
 
+  /* Active email channels of active companies with the monthly report on. */
+  monthlyReportIds(): number[] {
+    return getDb().select({ id: channels.id }).from(channels)
+      .innerJoin(tenants, eq(tenants.id, channels.tenantId))
+      .where(and(eq(channels.active, true), eq(tenants.active, true), eq(channels.monthlyReport, true), eq(channels.type, 'email')))
+      .all().map((r) => r.id);
+  },
+
+  setReportSent(id: number, month: string): void {
+    getDb().update(channels).set({ reportSentMonth: month }).where(eq(channels.id, id)).run();
+  },
+
   /* After a successful send: remember the articles and the send time together. */
   markSent(id: number, articleIds: number[], sentAt: string): void {
     getDb().transaction((tx) => {

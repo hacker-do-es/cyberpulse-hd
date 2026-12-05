@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { HardDrive, History, Linkedin, Mail, Pencil, Plus, Radio, Send, Siren, Target, Trash2, Zap } from 'lucide-react';
+import { FileText, HardDrive, History, Linkedin, Mail, Pencil, Plus, Radio, Send, Siren, Target, Trash2, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -111,6 +111,7 @@ export default function ChannelsTab() {
                       {c.type !== 'linkedin' && c.verifiedOnly && <Badge tone="accent">{tr("Confirmed CVEs only")}</Badge>}
                       {c.type !== 'linkedin' && c.includeFindings && <Badge><Target size={10} /> {tr("Asset vulnerabilities")}</Badge>}
                       {c.type !== 'linkedin' && c.urgentKev && <Badge tone="bad"><Siren size={10} /> {tr("Urgent KEV alerts")}</Badge>}
+                      {c.type === 'email' && c.monthlyReport && <Badge tone="accent"><FileText size={10} /> {tr("Monthly report")}</Badge>}
                       {c.includeAssets && <Badge tone="warn"><HardDrive size={10} /> {tr("Lists assets")}</Badge>}
                       {c.minAssetCriticality && <Badge>{tr('Assets ≥ {level}', { level: criticalityLabel(c.minAssetCriticality) })}</Badge>}
                     </div>
@@ -132,6 +133,13 @@ export default function ChannelsTab() {
                       title={tr("Build and send the digest now")}>
                       <Zap size={14} /> {tr("Send now")}
                     </Button>
+                    {c.type === 'email' && (
+                      <Button size="sm" variant="ghost" className="h-8 text-text-secondary" disabled={busyId === c.id}
+                        onClick={() => void act(c, () => channelsApi.sendReport(c.id), (r) => r.status === 'sent' ? tr('Monthly report sent') : (r.detail ?? tr('Nothing to send')))}
+                        title={tr("Email last month's risk report (PDF) now")}>
+                        <FileText size={14} /> {tr("Report")}
+                      </Button>
+                    )}
                     <Button size="icon-sm" variant="ghost" className="text-text-secondary" onClick={() => setHistoryFor(c)} aria-label={tr("Delivery history")}><History size={14} /></Button>
                     {canManage && <Button size="icon-sm" variant="ghost" className="text-text-secondary" onClick={() => setEditing(c)} aria-label={tr("Edit channel")}><Pencil size={14} /></Button>}
                     {canManage && <Button size="icon-sm" variant="ghost" className="text-text-tertiary hover:text-critical" onClick={() => remove(c)} aria-label={tr("Delete channel")}><Trash2 size={14} /></Button>}
@@ -160,7 +168,7 @@ function toInput(c: Channel, patch: Partial<ChannelInput> = {}): ChannelInput {
     name: c.name, type: c.type, active: c.active, schedule: c.schedule,
     minSeverity: c.minSeverity, maxItems: c.maxItems, useAi: c.useAi,
     includeAssets: c.includeAssets, minAssetCriticality: c.minAssetCriticality, verifiedOnly: c.verifiedOnly,
-    includeFindings: c.includeFindings, urgentKev: c.urgentKev, ...patch,
+    includeFindings: c.includeFindings, urgentKev: c.urgentKev, monthlyReport: c.monthlyReport, ...patch,
   };
 }
 
@@ -182,7 +190,7 @@ const EMPTY: ChannelInput = {
   name: '', type: 'slack', webhookUrl: '', active: true,
   schedule: { type: 'weekly', intervalHours: 6, timeOfDay: '08:30', weekdays: [1, 2, 3, 4, 5] },
   minSeverity: 'medium', maxItems: 15, useAi: true, header: null, footer: null, headerHtml: null, footerHtml: null,
-  includeAssets: false, minAssetCriticality: null, verifiedOnly: true, includeFindings: true, urgentKev: false,
+  includeAssets: false, minAssetCriticality: null, verifiedOnly: true, includeFindings: true, urgentKev: false, monthlyReport: false,
 };
 
 const splitRecipients = (t: string) => t.split(/[\s,;]+/).map((r) => r.trim()).filter(Boolean);
@@ -493,6 +501,18 @@ function ChannelDialog({ channel, aiConfigured, onClose, onSaved }: {
                 </span>
               </label>
             </fieldset>
+          )}
+
+          {f.type === 'email' && (
+            <label className="flex items-start gap-3 cursor-pointer border border-border-default rounded-lg p-4">
+              <Switch checked={!!f.monthlyReport} onCheckedChange={(v) => setF({ ...f, monthlyReport: v })} className="mt-0.5" />
+              <span className="text-sm">
+                <span className="text-text-primary">{tr("Monthly risk report (PDF)")}</span>
+                <span className="block text-xs text-text-tertiary">
+                  {tr("On the 1st of each month at 08:00 (company time zone), send the previous month's risk report as a PDF attachment: summary, trend, the vulnerabilities to fix first, SLA and inventory. The first one goes out on the next 1st.")}
+                </span>
+              </span>
+            </label>
           )}
 
           {f.type !== 'linkedin' && (
@@ -908,7 +928,7 @@ function HistoryDialog({ channel, timeZone, onClose }: { channel: Channel | null
                 <span className="w-32 shrink-0 text-xs text-text-tertiary font-jetbrains">{formatDateTime(d.createdAt, timeZone)}</span>
                 <Badge tone={tone(d.status)}>{d.status}</Badge>
                 <span className="text-text-secondary text-xs flex-1 break-words">
-                  {d.trigger === 'manual' ? tr('Manual · ') : ''}{d.detail}
+                  {d.trigger === 'manual' || d.trigger === 'manual-report' ? tr('Manual · ') : ''}{d.detail}
                 </span>
               </li>
             ))}

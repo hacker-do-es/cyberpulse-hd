@@ -12,6 +12,9 @@ import {
 import { PRIORITIES } from '../services/vuln/risk';
 import { DEFAULT_SLA, parseSla, slaOf, type SlaPolicy } from '../services/vuln/sla';
 import { can } from '../shared/permissions';
+import { buildMonthlyReport, monthKey, monthOf, parseMonth } from '../services/report/monthly';
+import { renderReportPdf } from '../services/report/pdf';
+import { reportFilename } from '../useCases/sendMonthlyReports';
 
 const MAX_FINDINGS = 1000;
 const MAX_BULK = 500;
@@ -227,6 +230,25 @@ export const riskController = {
     });
     audit({ action: 'risk.sla.update', detail: Object.entries(policy).map(([k, v]) => `${k}=${v ?? '-'}`).join(' '), tenantId: tid, userId: req.auth?.user.id ?? null, username: req.auth?.user.username ?? null, ip: req.ip ?? null });
     res.json({ policy });
+  },
+
+  /* GET ?month=YYYY-MM (default: the current month, so far): the monthly
+     risk report as a PDF. Months after the current one are refused. */
+  async report(req: express.Request, res: express.Response) {
+    const tid = tenantOf(req);
+    const tenant = tenantRepository.findById(tid);
+    if (!tenant) throw notFound('Company not found');
+    const now = new Date();
+    const current = monthOf(now, tenant.timezone || 'Europe/Madrid');
+    const month = req.query.month === undefined ? current : parseMonth(req.query.month);
+    if (!month) throw badRequest('month must be YYYY-MM');
+    if (monthKey(month) > monthKey(current)) throw badRequest('That month has not started yet');
+    const pdf = await renderReportPdf(buildMonthlyReport(tenant, month, now));
+    audit({ action: 'risk.report.download', detail: `month=${monthKey(month)} bytes=${pdf.length}`, tenantId: tid, userId: req.auth?.user.id ?? null, username: req.auth?.user.username ?? null, ip: req.ip ?? null });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${reportFilename(tenant.name, monthKey(month), tenant.language)}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(pdf);
   },
 
   /* Recompute now instead of waiting for the hourly job. */

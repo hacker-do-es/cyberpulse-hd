@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlarmClock, ChevronDown, ChevronRight, ClipboardCheck, ExternalLink, Flame, Gauge, History, RefreshCw, Search, Siren, Target, Timer } from 'lucide-react';
+import { AlarmClock, ChevronDown, ChevronRight, ClipboardCheck, ExternalLink, FileDown, Flame, Gauge, History, RefreshCw, Search, Siren, Target, Timer } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -49,6 +49,48 @@ function sqlUtc(ts: string | null): Date | null {
   if (!ts) return null;
   const d = new Date(ts.includes('T') ? ts : `${ts.replace(' ', 'T')}Z`);
   return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/* The last 12 months, newest first, as YYYY-MM (browser time; the server
+   uses the company's time zone and refuses a month not started yet). */
+function recentMonths(n = 12): string[] {
+  const now = new Date();
+  return Array.from({ length: n }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  });
+}
+
+function MonthlyReportBar() {
+  const { lang } = useI18n();
+  const months = useMemo(() => recentMonths(), []);
+  const [month, setMonth] = useState(months[0]);
+  const label = (m: string) => {
+    const [y, mo] = m.split('-').map(Number);
+    const text = new Date(y, mo - 1, 1).toLocaleDateString(lang === 'es' ? 'es-ES' : 'en-GB', { month: 'long', year: 'numeric' });
+    return m === months[0] ? `${text} (${tr('so far')})` : text;
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-3 border border-border-default rounded-lg px-4 py-3 bg-bg-card">
+      <FileDown size={16} className="text-accent shrink-0" />
+      <div className="min-w-0 flex-1">
+        <div className="text-sm text-text-primary">{tr('Monthly risk report (PDF)')}</div>
+        <div className="text-xs text-text-tertiary">{tr('Summary, trend, top vulnerabilities, SLA and inventory, ready to send to management. Email channels can send it on the 1st of each month.')}</div>
+      </div>
+      <div className="flex items-center gap-2">
+        <div className="w-56">
+          <select aria-label={tr('Report month')} className={selectCls} value={month} onChange={(e) => setMonth(e.target.value)}>
+            {months.map((m) => <option key={m} value={m}>{label(m)}</option>)}
+          </select>
+        </div>
+        <Button asChild size="sm">
+          <a href={riskApi.reportUrl(month)} download>
+            <FileDown size={14} /> {tr('Download PDF')}
+          </a>
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 function priorityLabel(p: RiskPriority): string {
@@ -568,6 +610,8 @@ export default function RiskTab() {
         title={`${me?.activeTenant?.name ?? tr('Company')} · ${tr('Risk Management')}`}
         subtitle={tr('Every known vulnerability on the company\'s assets, ranked by how likely it is to be exploited (CISA KEV, FIRST EPSS), its CVSS and the criticality of the asset. Start from the top.')}
       />
+
+      <MonthlyReportBar />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Tile label={tr('Critical priority')} value={s?.byPriority.critical ?? '—'} tone={s?.byPriority.critical ? 'bad' : undefined} sub={tr('fix first')} />

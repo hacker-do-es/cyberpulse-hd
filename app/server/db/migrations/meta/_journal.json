@@ -120,6 +120,13 @@
       "when": 1796485255506,
       "tag": "0016_remediation_sla",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1796490535677,
+      "tag": "0017_monthly_report",
+      "breakpoints": true
     }
   ]
 }

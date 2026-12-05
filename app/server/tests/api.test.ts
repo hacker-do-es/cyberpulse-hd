@@ -2264,3 +2264,104 @@ describe('remediation workflow and SLA', () => {
     setIntelTransport(null);
   });
 });
+
+describe('monthly risk report', () => {
+  const root = new Client();
+  const admin = new Client();
+  const member = new Client();
+
+  it('rebuilds a month from the findings history, serves it as a PDF and emails it on the 1st', async () => {
+    const { getSqlite } = await import('../db/client');
+    const { tenantRepository } = await import('../repositories/tenantRepository');
+    const { buildMonthlyReport, monthOf, shiftMonth, monthKey } = await import('../services/report/monthly');
+    const { setMailTransportFactory } = await import('../services/mail/send');
+    const { sendDueMonthlyReports } = await import('../useCases/sendMonthlyReports');
+
+    await root.login('root', PW);
+    expect((await root.req('POST', '/api/admin/tenants', { name: 'Reportco', language: 'es', admin: { username: 'repa', password: PW } })).status).toBe(201);
+    await admin.login('repa', PW);
+    expect((await admin.req('POST', '/api/users', { username: 'repm', password: PW, role: 'member' })).status).toBe(201);
+    await member.login('repm', PW);
+    const tenantId = (await admin.req('GET', '/api/auth/me')).body.activeTenant.id;
+    const srv = (await admin.req('POST', '/api/assets', { name: 'SRV-REP', criticality: 'high' })).body.item;
+
+    /* Relative to "now": A appeared two months ago and was fixed last month;
+       B appeared last month and is still open; C is a false positive. */
+    const db = getSqlite();
+    const tz = 'Europe/Madrid';
+    const now = new Date();
+    const cur = monthOf(now, tz);
+    const last = shiftMonth(cur, -1);
+    const two = shiftMonth(cur, -2);
+    const mid = (m: { year: number; month: number }, day: number) => `${m.year}-${String(m.month).padStart(2, '0')}-${String(day).padStart(2, '0')} 12:00:00`;
+    const ins = db.prepare(`INSERT INTO asset_findings (tenant_id, asset_id, vuln_id, cve_id, sources, severity, cvss, first_seen_at, last_seen_at, resolved_at, status) VALUES (?, ?, ?, ?, 'osv', ?, ?, ?, ?, ?, ?)`);
+    ins.run(tenantId, srv.id, 'CVE-2026-2001', 'CVE-2026-2001', 'critical', 9.8, mid(two, 10), mid(last, 5), mid(last, 5), 'open');
+    ins.run(tenantId, srv.id, 'CVE-2026-2002', 'CVE-2026-2002', 'high', 7.5, mid(last, 3), mid(last, 20), null, 'open');
+    ins.run(tenantId, srv.id, 'CVE-2026-2003', 'CVE-2026-2003', 'high', 8.0, mid(last, 4), mid(last, 4), null, 'false_positive');
+
+    const tenant = tenantRepository.findById(tenantId)!;
+    const r = buildMonthlyReport(tenant, last, now);
+    expect(r.partial).toBe(false);
+    expect(r.summary).toMatchObject({ open: 1, appeared: 1, resolved: 1, previousOpen: 1, falsePositives: 1, firstMonth: false, assetsAffected: 1 });
+    /* A: CVSS 9.8 with no EPSS is medium priority (90 days); it took ~25. */
+    expect(r.top.length).toBe(1);
+    expect(r.summary.resolvedOnTime).toBe(100);
+    expect(r.summary.mttrDays).toBeGreaterThan(20);
+    expect(r.top.map((f) => f.vulnId)).toEqual(['CVE-2026-2002']);
+    expect(r.trend.map((p) => [p.month, p.open])).toEqual([[monthKey(two), 1], [monthKey(last), 1]]);
+    const older = buildMonthlyReport(tenant, two, now);
+    expect(older.summary).toMatchObject({ open: 1, appeared: 1, resolved: 0, firstMonth: true });
+
+    /* Download: any company user, past or current month, never a future one. */
+    const pdf = await member.req('GET', `/api/risk/report?month=${monthKey(last)}`);
+    expect(pdf.status).toBe(200);
+    expect(String(pdf.body).startsWith('%PDF')).toBe(true);
+    expect((await admin.req('GET', '/api/risk/report')).status).toBe(200);
+    expect((await admin.req('GET', '/api/risk/report?month=2026-13')).status).toBe(400);
+    expect((await admin.req('GET', `/api/risk/report?month=${monthKey(shiftMonth(cur, 1))}`)).status).toBe(400);
+    expect((await new Client().req('GET', '/api/risk/report')).status).toBe(401);
+
+    /* Email: turning the option on waits for the next 1st. */
+    const sent: any[] = [];
+    setMailTransportFactory(() => ({ sendMail: async (m: any) => { sent.push(m); return {} as any; }, close: () => {} }) as any);
+    try {
+      const smtp = { host: 'smtp.gmail.com', port: 587, user: 'bot@rep.example', password: 'pw-pw-pw-pw', fromAddress: 'soc@rep.example' };
+      const base = { name: 'Rep mail', type: 'email', schedule: { type: 'weekly', timeOfDay: '08:30', weekdays: [1] }, minSeverity: 'low', recipients: ['boss@rep.example'], smtp };
+      const ch = (await admin.req('POST', '/api/channels', { ...base, monthlyReport: true })).body.channel;
+      expect(ch.monthlyReport).toBe(true);
+      expect(ch.reportSentMonth).not.toBeNull();
+      await sendDueMonthlyReports(now);
+      expect(sent).toHaveLength(0);
+
+      /* A month not sent yet goes out once, as a PDF attachment. */
+      db.prepare(`UPDATE channels SET report_sent_month = ? WHERE id = ?`).run(monthKey(two), ch.id);
+      const firstOfMonth = new Date(Date.UTC(cur.year, cur.month - 1, 1, 10, 0));
+      const due = firstOfMonth < now ? now : firstOfMonth;
+      await sendDueMonthlyReports(due);
+      expect(sent).toHaveLength(1);
+      expect(sent[0].subject).toContain('Informe mensual de riesgo: Reportco');
+      expect(sent[0].attachments[0]).toMatchObject({ filename: `Informe-riesgo-Reportco-${monthKey(last)}.pdf`, contentType: 'application/pdf' });
+      expect(sent[0].attachments[0].content.subarray(0, 4).toString()).toBe('%PDF');
+      expect((db.prepare(`SELECT report_sent_month FROM channels WHERE id = ?`).get(ch.id) as any).report_sent_month).toBe(monthKey(last));
+      await sendDueMonthlyReports(due);
+      expect(sent).toHaveLength(1);
+
+      /* Manual send (operators and admins), and never for chat channels. */
+      expect((await member.req('POST', `/api/channels/${ch.id}/report`)).status).toBe(403);
+      const manual = await admin.req('POST', `/api/channels/${ch.id}/report`);
+      expect(manual.body).toMatchObject({ status: 'sent' });
+      expect(sent).toHaveLength(2);
+      const hist = (await admin.req('GET', `/api/channels/${ch.id}/deliveries`)).body.deliveries;
+      expect(hist.map((d: any) => d.trigger)).toEqual(['manual-report', 'monthly-report']);
+
+      const off = await admin.req('PUT', `/api/channels/${ch.id}`, { monthlyReport: false });
+      expect(off.body.channel.monthlyReport).toBe(false);
+      const slack = await admin.req('POST', '/api/channels', { name: 'Rep chat', type: 'slack', webhookUrl: 'https://hooks.slack.com/services/T/B/C', schedule: { type: 'interval', intervalHours: 6 }, minSeverity: 'low', monthlyReport: true });
+      expect(slack.status, JSON.stringify(slack.body)).toBe(201);
+      expect(slack.body.channel.monthlyReport).toBe(false);
+      expect((await admin.req('POST', `/api/channels/${slack.body.channel.id}/report`)).status).toBe(400);
+    } finally {
+      setMailTransportFactory(null);
+    }
+  });
+});

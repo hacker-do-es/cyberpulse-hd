@@ -265,6 +265,9 @@ export interface Channel {
   /* Digest channels: add the company's own findings; send KEV findings at once. */
   includeFindings: boolean;
   urgentKev: boolean;
+  /* Email only: monthly risk report PDF; last month sent ('YYYY-MM'). */
+  monthlyReport: boolean;
+  reportSentMonth: string | null;
   /** Custom digest header; null = default. */
   header: string | null;
   /** Custom digest footer; null = default, '' = no footer. */
@@ -301,13 +304,14 @@ export interface ChannelInput {
   verifiedOnly?: boolean;
   includeFindings?: boolean;
   urgentKev?: boolean;
+  monthlyReport?: boolean;
   header?: string | null;
   footer?: string | null;
 }
 
 export interface Delivery {
   id: number;
-  trigger: 'schedule' | 'manual';
+  trigger: 'schedule' | 'manual' | 'monthly-report' | 'manual-report' | string;
   status: 'sent' | 'skipped' | 'error';
   articleCount: number;
   detail: string;
@@ -321,6 +325,7 @@ export const channelsApi = {
   remove: (id: number) => call<{ success: true }>('DELETE', `/api/channels/${id}`),
   test: (id: number) => call<{ ok: true }>('POST', `/api/channels/${id}/test`),
   run: (id: number) => call<{ status: string; articleCount: number; detail: string }>('POST', `/api/channels/${id}/run`),
+  sendReport: (id: number) => call<{ status: string; articleCount: number; detail: string }>('POST', `/api/channels/${id}/report`),
   deliveries: (id: number) => call<{ deliveries: Delivery[] }>('GET', `/api/channels/${id}/deliveries`).then((r) => r.deliveries),
   previewEmail: (b: { header: string | null; headerHtml: string | null; footerHtml: string | null }) =>
     call<{ html: string }>('POST', '/api/channels/preview-email', b).then((r) => r.html),
@@ -763,4 +768,6 @@ export const riskApi = {
   assignees: () => call<{ users: Assignee[] }>('GET', '/api/risk/assignees').then((r) => r.users),
   sla: () => call<{ policy: SlaPolicy; defaults: SlaPolicy }>('GET', '/api/risk/sla'),
   updateSla: (policy: SlaPolicy) => call<{ policy: SlaPolicy }>('PUT', '/api/risk/sla', policy),
+  /* Plain GET with the session cookie: used as a download link. */
+  reportUrl: (month: string) => `/api/risk/report?month=${encodeURIComponent(month)}`,
 };

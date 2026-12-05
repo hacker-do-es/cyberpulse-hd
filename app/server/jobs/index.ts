@@ -11,6 +11,7 @@ import { cveRepository } from '../repositories/cveRepository';
 import { runOsvJob } from '../services/vuln/osv';
 import { syncAllGithub } from '../useCases/syncGithub';
 import { runFindingsJob, runIntelJob } from '../useCases/runRiskJobs';
+import { sendDueMonthlyReports } from '../useCases/sendMonthlyReports';
 
 /* ------------------------------------------------------------------ */
 /*  Scrape                                                             */
@@ -127,6 +128,12 @@ export function startJobs(): void {
   setTimeout(() => void findingsJob().then(intelJob), 150_000).unref();
   cron.schedule('25 * * * *', findingsJob);
   cron.schedule('10 6 * * *', intelJob);
+
+  /* Monthly risk report: due from 08:00 on the 1st in each company's time
+     zone; checked hourly so a restart on the 1st only delays it. */
+  cron.schedule('5 * * * *', () => {
+    sendDueMonthlyReports().catch((err) => console.error('[REPORT] monthly reports failed:', err));
+  });
 
   cron.schedule('* * * * *', () => {
     schedulerTick().catch((err) => console.error('[SCHEDULER] tick failed:', err));

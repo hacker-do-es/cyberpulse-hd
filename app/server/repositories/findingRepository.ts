@@ -183,6 +183,19 @@ export const findingRepository = {
       .map(toOpen);
   },
 
+  /* Every finding of the company, resolved ones included, with its asset
+     and threat intelligence: the monthly report rebuilds past months from
+     first_seen_at / resolved_at. */
+  history(tenantId: number): OpenFinding[] {
+    return getDb().select({ f: assetFindings, asset: assetCols, intel: intelCols })
+      .from(assetFindings)
+      .innerJoin(assets, eq(assets.id, assetFindings.assetId))
+      .leftJoin(cveIntel, eq(cveIntel.cveId, assetFindings.cveId))
+      .where(eq(assetFindings.tenantId, tenantId))
+      .all()
+      .map(toOpen);
+  },
+
   /* Of `ids`, the ones that belong to the company. */
   ofTenant(tenantId: number, ids: number[]): AssetFindingRow[] {
     if (!ids.length) return [];

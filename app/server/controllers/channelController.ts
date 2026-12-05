@@ -14,6 +14,8 @@ import { previewEmail } from '../services/digest';
 import { parseStoredTelegramTarget, parseTelegramTarget, publicTelegramTarget, serializeTelegramTarget, type TelegramTarget } from '../services/webhooks/telegram';
 import { tenantRepository } from '../repositories/tenantRepository';
 import { runChannelDigest, sendChannelTest } from '../useCases/runChannelDigest';
+import { dueReportMonth, runMonthlyReport } from '../useCases/sendMonthlyReports';
+import { monthKey, monthOf, shiftMonth } from '../services/report/monthly';
 import { LINKEDIN_DEFAULTS } from '../useCases/runLinkedInChannel';
 import { PublishError, resolveAuthor } from '../services/linkedin/accounts';
 import { isFormat, isLength, isTone } from '../services/linkedin/compose';
@@ -89,6 +91,8 @@ function channelOut(row: ChannelRow) {
     verifiedOnly: row.type === 'linkedin' ? false : row.verifiedOnly,
     includeFindings: row.type === 'linkedin' ? false : row.includeFindings,
     urgentKev: row.type === 'linkedin' ? false : row.urgentKev,
+    monthlyReport: row.type === 'email' ? row.monthlyReport : false,
+    reportSentMonth: row.type === 'email' ? row.reportSentMonth : null,
     header: row.headerText,
     footer: row.footerText,
     headerHtml: row.headerHtml,
@@ -164,6 +168,16 @@ export function parseAssetOptions(type: ChannelType, body: any, existing?: Pick<
   return { includeAssets, minAssetCriticality: rawMinCrit as string | null };
 }
 
+/* Turning the monthly report on starts with the next one: the month that
+   is already due counts as sent (or nothing would wait for the 1st). */
+function reportStart(v: { monthlyReport?: boolean }, existing: ChannelRow | undefined, tenantId: number): { reportSentMonth?: string | null } {
+  if (!v.monthlyReport || existing?.monthlyReport) return {};
+  const tz = tenantRepository.findById(tenantId)?.timezone || 'Europe/Madrid';
+  const now = new Date();
+  const due = dueReportMonth(now, tz) ?? shiftMonth(monthOf(now, tz), -2);
+  return { reportSentMonth: monthKey(due) };
+}
+
 function parseChannelInput(body: any, existing?: ChannelRow, userId?: number): Omit<ChannelValues, 'webhookUrl'> & { webhookUrl?: string } {
   const name = str(body?.name, 80) ?? existing?.name;
   if (!name) throw badRequest('Name is required (max 80 characters)');
@@ -230,6 +244,9 @@ function parseChannelInput(body: any, existing?: ChannelRow, userId?: number): O
       : body?.includeFindings === undefined ? (existing ? existing.includeFindings : true) : body.includeFindings === true,
     urgentKev: type === 'linkedin' ? false
       : body?.urgentKev === undefined ? (existing ? existing.urgentKev : false) : body.urgentKev === true,
+    /* Email only: the monthly risk report as a PDF (off by default). */
+    monthlyReport: type !== 'email' ? false
+      : body?.monthlyReport === undefined ? (existing ? existing.monthlyReport : false) : body.monthlyReport === true,
     scheduleType: schedule.type,
     intervalHours: schedule.intervalHours,
     timeOfDay: schedule.timeOfDay,
@@ -304,7 +321,7 @@ export const channelController = {
     if (channelRepository.count(tid) >= MAX_CHANNELS_PER_TENANT) {
       throw conflict(`A company can have at most ${MAX_CHANNELS_PER_TENANT} channels`);
     }
-    const row = channelRepository.create(tid, { ...v, webhookUrl: encryptSecret(v.webhookUrl!) });
+    const row = channelRepository.create(tid, { ...v, ...reportStart(v, undefined, tid), webhookUrl: encryptSecret(v.webhookUrl!) });
     rescheduleChannel(row.id);
     res.status(201).json({ channel: channelOut(channelRepository.findById(row.id)!) });
   },
@@ -314,6 +331,7 @@ export const channelController = {
     const v = parseChannelInput(req.body, existing, req.auth!.user.id);
     channelRepository.update(existing.id, existing.tenantId, {
       ...v,
+      ...reportStart(v, existing, existing.tenantId),
       webhookUrl: v.webhookUrl ? encryptSecret(v.webhookUrl) : existing.webhookUrl,
     });
     rescheduleChannel(existing.id);
@@ -349,6 +367,14 @@ export const channelController = {
   async run(req: express.Request, res: express.Response) {
     const channel = channelOf(req);
     const result = await runChannelDigest(channel.id, 'manual');
+    res.status(result.status === 'error' ? 502 : 200).json(result);
+  },
+
+  /* Emails last month's risk report now (also when the option is off). */
+  async sendReport(req: express.Request, res: express.Response) {
+    const channel = channelOf(req);
+    if (channel.type !== 'email') throw badRequest('The monthly report is sent by email channels only');
+    const result = await runMonthlyReport(channel.id, 'manual');
     res.status(result.status === 'error' ? 502 : 200).json(result);
   },
 

@@ -549,6 +549,12 @@ export function digestEmail(channel: EmailBranding, tenant: Pick<TenantRow, 'nam
   }));
 }
 
+/* The monthly report's cover email (the PDF goes as an attachment): the
+   channel's own header and footer, a short intro and the highlights. */
+export function monthlyReportEmail(channel: EmailBranding, tenant: Pick<TenantRow, 'name' | 'language'>, subject: string, intro: string, highlights: string[]): OutgoingEmail {
+  return toEmail(emailDigest(channel, tenant, 0, { subject: subject.replace(/[\r\n]+/g, ' '), body: intro, summary: highlights.join('\n') }));
+}
+
 export function testEmail(channel: EmailBranding, tenant: Pick<TenantRow, 'name' | 'language'> | undefined): OutgoingEmail {
   const labels = labelsFor(tenant?.language);
   return toEmail(emailDigest(channel, tenant, 3, { body: labels.testCustom(tenant?.name ?? '') }));

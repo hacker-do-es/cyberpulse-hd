@@ -1078,6 +1078,17 @@ export const ES: Record<string, string> = {
   // Risk (KEV / EPSS)
   'Risk': 'Riesgo',
   'Risk Management': 'Gestión de riesgos',
+  // Monthly report (PDF)
+  'Monthly risk report (PDF)': 'Informe mensual de riesgo (PDF)',
+  'Summary, trend, top vulnerabilities, SLA and inventory, ready to send to management. Email channels can send it on the 1st of each month.': 'Resumen, evolución, vulnerabilidades prioritarias, SLA e inventario, listo para enviar a dirección. Los canales de email pueden enviarlo el día 1 de cada mes.',
+  'Report month': 'Mes del informe',
+  'so far': 'hasta hoy',
+  'Download PDF': 'Descargar PDF',
+  'Monthly report': 'Informe mensual',
+  'Monthly report sent': 'Informe mensual enviado',
+  "Email last month's risk report (PDF) now": 'Enviar ahora por email el informe de riesgo del mes pasado (PDF)',
+  'Report': 'Informe',
+  "On the 1st of each month at 08:00 (company time zone), send the previous month's risk report as a PDF attachment: summary, trend, the vulnerabilities to fix first, SLA and inventory. The first one goes out on the next 1st.": 'El día 1 de cada mes a las 08:00 (zona horaria de la empresa), envía el informe de riesgo del mes anterior como PDF adjunto: resumen, evolución, las vulnerabilidades a corregir primero, SLA e inventario. El primero sale el próximo día 1.',
   'Ransomware': 'Ransomware',
   "In CISA's catalog of actively exploited vulnerabilities": 'En el catálogo de CISA de vulnerabilidades explotadas activamente',
   'CISA due date: {date}': 'Fecha límite de CISA: {date}',

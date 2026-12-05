@@ -272,6 +272,11 @@ export const channels = sqliteTable('channels', {
      the schedule) any finding that is being actively exploited (CISA KEV). */
   includeFindings: integer('include_findings', { mode: 'boolean' }).notNull().default(false),
   urgentKev: integer('urgent_kev', { mode: 'boolean' }).notNull().default(false),
+  /* Email channels only: on the 1st of each month send the previous
+     month's risk report as a PDF (services/report); reportSentMonth
+     ('YYYY-MM') is the last month sent, so a month goes out once. */
+  monthlyReport: integer('monthly_report', { mode: 'boolean' }).notNull().default(false),
+  reportSentMonth: text('report_sent_month'),
 }, (t) => [
   index('idx_channels_tenant').on(t.tenantId),
   index('idx_channels_next_run').on(t.nextRunAt),
