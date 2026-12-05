@@ -29,7 +29,37 @@ function ref(a: AssetRow): AssetRef {
   return { id: a.id, name: a.name, criticality: a.criticality, environment: a.environment, hostname: a.hostname, ip: a.ip };
 }
 
+/* One installed piece of software on an asset, for the SBOM and the
+   end-of-life check. */
+export interface InstalledSoftware {
+  assetId: number;
+  technology: string;
+  vendor: string | null;
+  cpe: string | null;
+  /* The version on this asset, else the stack row's. */
+  version: string | null;
+  package: string | null;
+  source: string;
+}
+
 export const assetRepository = {
+  /* Everything installed on the company's assets (or one asset). */
+  software(tenantId: number, assetId?: number): InstalledSoftware[] {
+    const where = assetId === undefined
+      ? eq(assets.tenantId, tenantId)
+      : and(eq(assets.tenantId, tenantId), eq(assets.id, assetId));
+    return getDb().select({
+      assetId: stackItemAssets.assetId, technology: techStack.technology, vendor: techStack.vendor, cpe: techStack.cpe,
+      version: sql<string | null>`coalesce(${stackItemAssets.version}, ${techStack.version})`, package: stackItemAssets.package, source: stackItemAssets.source,
+    })
+      .from(stackItemAssets)
+      .innerJoin(techStack, eq(techStack.id, stackItemAssets.stackItemId))
+      .innerJoin(assets, eq(assets.id, stackItemAssets.assetId))
+      .where(where)
+      .orderBy(asc(stackItemAssets.assetId), asc(techStack.technology))
+      .all();
+  },
+
   listByTenant(tenantId: number): AssetRow[] {
     return getDb().select().from(assets)
       .where(eq(assets.tenantId, tenantId))

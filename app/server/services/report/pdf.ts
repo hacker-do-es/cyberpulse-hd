@@ -177,7 +177,7 @@ export function renderReportPdf(r: MonthlyReport): Promise<Buffer> {
       { header: t.colAsset, width: 86, value: (f) => f.asset },
       { header: t.colTech, width: 96, value: (f) => techLine(f, t) },
       { header: t.colPriority, width: 58, value: (f) => `${t.priority[f.priority]} (${f.score})`, color: (f) => PRIORITY_COLOR[f.priority] },
-      { header: t.colSignal, width: 54, value: (f) => signal(f) },
+      { header: t.colSignal, width: 54, value: (f) => signal(f, t) },
       { header: t.colOwner, width: 62, value: (f) => f.owner ?? '-' },
       { header: t.colDue, width: W - 464, value: (f) => due(f, t), color: (f) => (f.daysLeft !== null && f.daysLeft < 0 ? C.critical : undefined) },
     ]);
@@ -401,8 +401,9 @@ function techLine(f: ReportFinding, t: ReportText): string {
   return f.fixedIn ? `${tech} -> ${f.fixedIn}` : `${tech} (${t.noFix})`;
 }
 
-function signal(f: ReportFinding): string {
+function signal(f: ReportFinding, t: ReportText): string {
   const parts: string[] = [];
+  if (f.vulnId.startsWith('EOL-')) parts.push(t.eolSignal);
   if (f.kev) parts.push('KEV');
   if (typeof f.epss === 'number') parts.push(`EPSS ${f.epss >= 0.1 ? Math.round(f.epss * 100) : (f.epss * 100).toFixed(1)}%`);
   if (typeof f.cvss === 'number') parts.push(`CVSS ${f.cvss.toFixed(1)}`);

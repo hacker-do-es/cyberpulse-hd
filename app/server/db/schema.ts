@@ -483,6 +483,16 @@ export const cveIntel = sqliteTable('cve_intel', {
 
 export type CveIntelRow = typeof cveIntel.$inferSelect;
 
+/* endoflife.date release cycles of a product (services/vuln/eol.ts), as
+   fetched: JSON array of { cycle, eol, latest, ... }. Refreshed daily. */
+export const eolProducts = sqliteTable('eol_products', {
+  product: text('product').primaryKey(),
+  data: text('data').notNull(),
+  fetchedAt: text('fetched_at').notNull(),
+});
+
+export type EolProductRow = typeof eolProducts.$inferSelect;
+
 /* A known vulnerability on one asset (services/vuln/findings.ts), gathered
    from OSV (agent packages and repository dependencies), Dependabot and
    the version verdict of news. Rebuilt hourly; a finding that is gone gets

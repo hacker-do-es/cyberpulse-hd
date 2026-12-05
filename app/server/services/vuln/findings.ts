@@ -1,8 +1,9 @@
-/* Known vulnerabilities on each asset of a company, from three sources:
+/* Known vulnerabilities on each asset of a company, from four sources:
 
      osv         agent packages and repository dependencies OSV says are affected
      dependabot  open Dependabot alerts of the company's repositories
      news        news whose CVE is confirmed for the installed version (My Stack)
+     eol         software past its end of life (vuln/eol.ts): "EOL-nodejs-20"
 
    One finding per asset and CVE (or GHSA id when the advisory has no CVE),
    whatever the number of sources. Stored in asset_findings by refreshFindings;
@@ -15,6 +16,7 @@ import { findingRepository, type FindingDraft, type OpenFinding } from '../../re
 import { fromSqlUtc, toSqlUtc } from '../schedule';
 import { getStackNewsWithAssets } from '../stackNews';
 import { requestCves } from './cveSync';
+import { eolFindings } from './eol';
 import { PRIORITIES, priorityOf, priorityRank, riskScore, severityFromCvss, type Priority } from './risk';
 import { deadline, isActionable, slaInfo, type SlaInfo, type SlaPolicy } from './sla';
 
@@ -108,6 +110,12 @@ export async function collectFindings(tenantId: number): Promise<Collected> {
       if (u.status !== 'affected' || u.assetId === null || !u.cve) continue;
       add({ assetId: u.assetId, vulnId: u.cve, cveId: u.cve, technology: u.technology, version: u.version, source: 'news', fixedIn: u.fixedIn ?? null, severity: null, url: null });
     }
+  }
+
+  /* Software past its end of life (no more patches): one finding per
+     asset and release cycle, worded by the cycle. */
+  for (const e of eolFindings(tenantId)) {
+    add({ assetId: e.assetId, vulnId: e.vulnId, cveId: null, technology: e.technology, version: e.version, source: 'eol', fixedIn: e.fixedIn, severity: 'high', url: e.url });
   }
 
   /* CVSS from the cached CVE records; missing ones are fetched in the

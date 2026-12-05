@@ -84,6 +84,8 @@ export function apiRouter(appVersion: string): express.Router {
   api.get('/assets', ...tenantCan('inventory.read'), handle(assetController.list));
   api.get('/assets/export.csv', ...tenantCan('inventory.read'), handle(assetController.exportCsv));
   api.get('/assets/template.csv', handle(assetController.template));
+  api.get('/assets/sbom', ...tenantCan('inventory.read'), sendLimiter, handle((req, res) => assetController.companySbom(req, res, appVersion)));
+  api.get('/assets/:id/sbom', ...tenantCan('inventory.read'), sendLimiter, handle((req, res) => assetController.sbom(req, res, appVersion)));
   api.post('/assets/import', ...tenantCan('inventory.write'), writeLimiter,
     express.text({ type: 'text/csv', limit: CSV_MAX_BYTES + 1024, inflate: false }), handle(assetController.import));
   api.post('/assets', ...tenantCan('inventory.write'), writeLimiter, handle(assetController.create));

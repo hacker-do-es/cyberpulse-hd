@@ -10,6 +10,15 @@ import { defaultMergedValues, findDuplicates, FIELDS, loadMerge, mergeAssets } f
 import { audit } from '../services/logs/logStore';
 import { githubRepository } from '../repositories/githubRepository';
 import { ignoreRepository } from '../useCases/syncGithub';
+import { tenantRepository } from '../repositories/tenantRepository';
+import { assetSbom, companySbom, sbomFilename, SBOM_MEDIA_TYPE } from '../services/sbom/cyclonedx';
+
+function sbomDownload(res: express.Response, filename: string, bom: unknown) {
+  res.setHeader('Content-Type', `${SBOM_MEDIA_TYPE}; charset=utf-8`);
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(JSON.stringify(bom, null, 2));
+}
 
 function csvDownload(res: express.Response, filename: string, body: string) {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -137,6 +146,25 @@ export const assetController = {
     const mode = (req.query.mode ?? req.body?.mode) === 'replace' ? 'replace' : 'merge';
     const dryRun = String(req.query.dryRun ?? req.body?.dryRun) === 'true';
     res.json(importAssets(tenantOf(req), csv, mode, dryRun));
+  },
+
+  /* CycloneDX SBOM of one asset (GET /assets/:id/sbom). */
+  sbom(req: express.Request, res: express.Response, appVersion: string) {
+    const tid = tenantOf(req);
+    const asset = assetRepository.findInTenant(idParam(req), tid);
+    if (!asset) throw notFound('Asset not found');
+    const bom = assetSbom(asset, assetRepository.software(tid, asset.id), appVersion);
+    audit({ action: 'assets.sbom', detail: `asset=${asset.id} components=${bom.components.length}`, tenantId: tid, userId: req.auth?.user.id ?? null, username: req.auth?.user.username ?? null, ip: req.ip ?? null });
+    sbomDownload(res, sbomFilename(asset.name), bom);
+  },
+
+  /* CycloneDX SBOM of every asset of the company (GET /assets/sbom). */
+  companySbom(req: express.Request, res: express.Response, appVersion: string) {
+    const tid = tenantOf(req);
+    const name = tenantRepository.findById(tid)?.name ?? 'company';
+    const bom = companySbom(name, assetRepository.listByTenant(tid), assetRepository.software(tid), appVersion);
+    audit({ action: 'assets.sbom', detail: `company assets=${bom.components.length}`, tenantId: tid, userId: req.auth?.user.id ?? null, username: req.auth?.user.username ?? null, ip: req.ip ?? null });
+    sbomDownload(res, sbomFilename(name), bom);
   },
 
   exportCsv(req: express.Request, res: express.Response) {

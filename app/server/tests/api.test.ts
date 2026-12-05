@@ -2365,3 +2365,74 @@ describe('monthly risk report', () => {
     }
   });
 });
+
+describe('SBOM and end of life', () => {
+  const root = new Client();
+  const admin = new Client();
+
+  it('exports CycloneDX SBOMs and turns end-of-life software into findings', async () => {
+    const { getSqlite } = await import('../db/client');
+    const { setEolTransport, runEolJob } = await import('../services/vuln/eol');
+    const { setCveTransport } = await import('../services/vuln/cveSync');
+    const { refreshFindings } = await import('../services/vuln/findings');
+    setCveTransport(async () => new Response('{}', { status: 404 }), 0);
+
+    await root.login('root', PW);
+    expect((await root.req('POST', '/api/admin/tenants', { name: 'Eolco', language: 'es', admin: { username: 'eola', password: PW } })).status).toBe(201);
+    await admin.login('eola', PW);
+    const tenantId = (await admin.req('GET', '/api/auth/me')).body.activeTenant.id;
+    const node = (await admin.req('POST', '/api/tech-stack', { technology: 'Node.js', version: '20.20.2' })).body.item;
+    const ssl = (await admin.req('POST', '/api/tech-stack', { technology: 'openssl' })).body.item;
+    const srv = (await admin.req('POST', '/api/assets', { name: 'SRV-EOL', criticality: 'high', stackItemIds: [node.id, ssl.id] })).body.item;
+    const repo = (await admin.req('POST', '/api/assets', { name: 'repo-web', type: 'repository', criticality: 'medium' })).body.item;
+    const db = getSqlite();
+    db.prepare(`UPDATE assets SET os_name = 'Debian GNU/Linux 10 (buster)', os_version = '10' WHERE id = ?`).run(srv.id);
+    /* A distro package: its own lifetime is the OS's, never checked alone. */
+    db.prepare(`UPDATE stack_item_assets SET package = 'Debian:10|openssl', version = '1.1.1n-0+deb10u6' WHERE asset_id = ? AND stack_item_id = ?`).run(srv.id, ssl.id);
+    const ng = (await admin.req('POST', '/api/tech-stack', { technology: '@angular/core' })).body.item;
+    db.prepare(`INSERT INTO stack_item_assets (stack_item_id, asset_id, version, source, package) VALUES (?, ?, '15.2.0', 'github', 'npm|@angular/core|15.2.0')`).run(ng.id, repo.id);
+
+    const cycles: Record<string, unknown> = {
+      nodejs: [{ cycle: '22', eol: '2027-04-30', latest: '22.22.0' }, { cycle: '20', eol: '2026-04-30', latest: '20.20.2' }],
+      debian: [{ cycle: '12', eol: '2028-06-30', latest: '12.15' }, { cycle: '10', eol: '2024-06-30', latest: '10.13' }],
+      openssl: [{ cycle: '3.5', eol: '2030-04-08', latest: '3.5.10' }, { cycle: '1.1.1', eol: '2023-09-11', latest: '1.1.1w' }],
+      angular: [{ cycle: '20', eol: '2026-11-28', latest: '20.3.1' }, { cycle: '15', eol: '2024-05-18', latest: '15.2.10' }],
+    };
+    setEolTransport(async (url) => {
+      const p = /\/api\/([^/]+)\.json$/.exec(String(url))?.[1] ?? '';
+      return cycles[p] ? new Response(JSON.stringify(cycles[p]), { status: 200, headers: { 'content-type': 'application/json' } }) : new Response('not found', { status: 404 });
+    });
+    try {
+      const job = await runEolJob(new Date('2026-12-05T06:20:00Z'));
+      expect(job.updated).toBe(4);
+      await refreshFindings(tenantId);
+      const rows = db.prepare(`SELECT asset_id, vuln_id, sources, severity, fixed_in, technology FROM asset_findings WHERE tenant_id = ? ORDER BY vuln_id`).all(tenantId) as any[];
+      expect(rows.map((r) => [r.asset_id, r.vuln_id])).toEqual([[repo.id, 'EOL-angular-15'], [srv.id, 'EOL-debian-10'], [srv.id, 'EOL-nodejs-20']]);
+      expect(rows.find((r) => r.vuln_id === 'EOL-nodejs-20')).toMatchObject({ sources: 'eol', severity: 'high', fixed_in: '22.22.0', technology: 'Node.js' });
+      expect(rows.find((r) => r.vuln_id === 'EOL-debian-10').fixed_in).toBe('12');
+      const risk = (await admin.req('GET', '/api/risk/findings')).body.findings;
+      expect(risk.find((f: any) => f.vulnId === 'EOL-nodejs-20')).toMatchObject({ url: 'https://endoflife.date/nodejs', sources: ['eol'] });
+
+      /* SBOM of one asset: the OS, the app and the distro package with its purl. */
+      const one = await admin.req('GET', `/api/assets/${srv.id}/sbom`);
+      expect(one.status).toBe(200);
+      expect(one.body).toMatchObject({ bomFormat: 'CycloneDX', specVersion: '1.5', metadata: { component: { type: 'device', name: 'SRV-EOL' } } });
+      const comps = one.body.components;
+      expect(comps.find((c: any) => c.type === 'operating-system')).toMatchObject({ name: 'Debian GNU/Linux 10 (buster)', version: '10' });
+      expect(comps.find((c: any) => c.name === 'Node.js')).toMatchObject({ type: 'application', version: '20.20.2' });
+      expect(comps.find((c: any) => c.name === 'openssl')).toMatchObject({ type: 'library', purl: 'pkg:deb/debian/openssl@1.1.1n-0%2Bdeb10u6?distro=debian-10' });
+      expect((await admin.req('GET', '/api/assets/999999/sbom')).status).toBe(404);
+
+      /* The whole company: one component per asset, software nested. */
+      const all = (await admin.req('GET', '/api/assets/sbom')).body;
+      expect(all.metadata.component).toMatchObject({ type: 'platform', name: 'Eolco' });
+      const repoComp = all.components.find((c: any) => c.name === 'repo-web');
+      expect(repoComp).toMatchObject({ type: 'application' });
+      expect(repoComp.components[0]).toMatchObject({ name: '@angular/core', purl: 'pkg:npm/%40angular/core@15.2.0' });
+      expect((await new Client().req('GET', '/api/assets/sbom')).status).toBe(401);
+    } finally {
+      setEolTransport(null);
+      setCveTransport(null);
+    }
+  });
+});

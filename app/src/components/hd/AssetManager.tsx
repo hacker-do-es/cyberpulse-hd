@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Combine, Download, FileUp, HardDrive, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { ChevronDown, Combine, Download, FileJson, FileUp, HardDrive, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -205,6 +205,9 @@ export default function AssetManager({ canEdit, refreshKey, onChanged }: { canEd
           <Button asChild variant="outline" size="sm" className="border-border-default bg-transparent text-text-secondary">
             <a href="/api/assets/export.csv"><Download size={14} /> {tr('Export CSV')}</a>
           </Button>
+          <Button asChild variant="outline" size="sm" className="border-border-default bg-transparent text-text-secondary">
+            <a href="/api/assets/sbom" download title={tr('Software bill of materials of every asset (CycloneDX 1.5 JSON), for audits and customers')}><FileJson size={14} /> {tr('Export SBOM')}</a>
+          </Button>
           {canEdit && (
             <Button variant="outline" size="sm" className="border-border-default bg-transparent text-text-secondary" onClick={() => setImportOpen(true)}>
               <FileUp size={14} /> {tr('Import CSV')}
@@ -298,6 +301,15 @@ export default function AssetManager({ canEdit, refreshKey, onChanged }: { canEd
                   </td>
                   {canEdit && (
                     <td className="px-3 py-2 text-right whitespace-nowrap">
+                      <a
+                        href={`/api/assets/${a.id}/sbom`}
+                        download
+                        className="inline-block p-1.5 rounded text-text-tertiary hover:text-accent hover:bg-accent/10"
+                        aria-label={tr('SBOM of {name}', { name: a.name })}
+                        title={tr('SBOM of {name}', { name: a.name })}
+                      >
+                        <FileJson size={14} />
+                      </a>
                       <button
                         onClick={() => setEditing({
                           id: a.id,

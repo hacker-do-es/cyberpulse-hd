@@ -12,6 +12,7 @@ import { runOsvJob } from '../services/vuln/osv';
 import { syncAllGithub } from '../useCases/syncGithub';
 import { runFindingsJob, runIntelJob } from '../useCases/runRiskJobs';
 import { sendDueMonthlyReports } from '../useCases/sendMonthlyReports';
+import { runEolJob } from '../services/vuln/eol';
 
 /* ------------------------------------------------------------------ */
 /*  Scrape                                                             */
@@ -128,6 +129,12 @@ export function startJobs(): void {
   setTimeout(() => void findingsJob().then(intelJob), 150_000).unref();
   cron.schedule('25 * * * *', findingsJob);
   cron.schedule('10 6 * * *', intelJob);
+
+  /* End-of-life dates (endoflife.date) once a day, before the next hourly
+     findings pass; first fetch shortly after start. */
+  const eolJob = () => runEolJob().catch((err) => console.error('[EOL] job failed:', err));
+  setTimeout(() => void eolJob(), 120_000).unref();
+  cron.schedule('20 6 * * *', eolJob);
 
   /* Monthly risk report: due from 08:00 on the 1st in each company's time
      zone; checked hourly so a restart on the 1st only delays it. */

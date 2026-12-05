@@ -111,7 +111,7 @@ function pct(epss: number | null): string {
   return `${v >= 10 ? Math.round(v) : v >= 1 ? v.toFixed(1) : v.toFixed(2)}%`;
 }
 
-const SOURCE_LABEL: Record<string, string> = { osv: 'OSV', dependabot: 'Dependabot', news: 'News' };
+const SOURCE_LABEL: Record<string, string> = { osv: 'OSV', dependabot: 'Dependabot', news: 'News', eol: 'End of life' };
 
 function ScoreBar({ score, priority }: { score: number; priority: RiskPriority }) {
   const color = priority === 'critical' ? 'bg-critical' : priority === 'high' ? 'bg-high' : priority === 'medium' ? 'bg-medium' : 'bg-low';
