@@ -100,6 +100,8 @@ export function apiRouter(appVersion: string): express.Router {
   api.get('/assets/duplicates', ...tenantCan('inventory.read'), handle(assetController.duplicates));
   api.post('/assets/merge', ...tenantCan('inventory.write'), writeLimiter, handle(assetController.merge));
   api.delete('/assets/:id', ...tenantCan('inventory.write'), writeLimiter, handle(assetController.remove));
+  api.post('/assets/:id/retire', ...tenantCan('inventory.write'), writeLimiter, handle(assetController.retire));
+  api.post('/assets/:id/reactivate', ...tenantCan('inventory.write'), writeLimiter, handle(assetController.reactivate));
 
   /* Inventory agents: tokens (admins) and the hosts that report. */
   api.get('/inventory/agents', ...tenantCan('inventory.read'), handle(inventoryController.agents));

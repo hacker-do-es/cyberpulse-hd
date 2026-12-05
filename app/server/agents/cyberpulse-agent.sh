@@ -19,7 +19,7 @@
 
 set -euo pipefail
 
-AGENT_VERSION="1.1.0"
+AGENT_VERSION="1.2.0"
 CONF="/etc/cyberpulse-agent.conf"
 BIN="/usr/local/sbin/cyberpulse-agent"
 
@@ -118,7 +118,15 @@ for b in node python3 php nginx java; do
   [ -n "$v" ] && printf 'cpkg\tbin\t%s\t%s\t%s\t%s\n' "$b" "$v" "$b" "$v"
 done
 INNER
-    docker ps --format '{{.Names}}	{{.Image}}	{{.ID}}' 2>/dev/null | head -n 300 | while IFS=$'\t' read -r cname img cid; do
+    # "docker ok" only when the list could be read: the server then retires
+    # containers that stop showing up (a failed "docker ps" must not).
+    local listed
+    if listed="$(docker ps --format '{{.Names}}	{{.Image}}	{{.ID}}' 2>/dev/null)"; then
+      line "docker" "ok"
+    else
+      listed=""
+    fi
+    printf '%s\n' "$listed" | grep -v '^$' | head -n 300 | while IFS=$'\t' read -r cname img cid; do
       local label
       label="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$img" 2>/dev/null || true)"
       [ "$label" = "<no value>" ] && label=""

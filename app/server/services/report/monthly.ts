@@ -226,7 +226,8 @@ export function buildMonthlyReport(tenant: Pick<TenantRow, 'id' | 'name' | 'lang
   const lateItems = late.map(toItem).sort((a, b) => (a.daysLeft ?? 0) - (b.daysLeft ?? 0));
   const acceptedNow = all.filter((f) => f.status === 'accepted' && !f.resolved);
 
-  const assetList = assetRepository.listByTenant(tenant.id);
+  /* What is in service: retired assets are history. */
+  const assetList = assetRepository.listByTenant(tenant.id).filter((a) => !a.retiredAt);
   const fresh = asOf.getTime() - AGENT_FRESH_DAYS * DAY;
   const lateByAsset = new Map<number, number>();
   for (const f of late) lateByAsset.set(f.assetId, (lateByAsset.get(f.assetId) ?? 0) + 1);

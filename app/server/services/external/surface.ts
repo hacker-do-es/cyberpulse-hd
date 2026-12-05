@@ -375,7 +375,7 @@ export async function checkDomain(domainId: number, now = new Date()): Promise<{
     }
     /* Wildcard certificates (Cloudflare's "*.example.com") hide the names
        from CT: the hostnames already on the company's assets fill in. */
-    const known = assetRepository.listByTenant(d.tenantId).flatMap((a) => (a.hostname ?? '').split(/[\s,;]+/));
+    const known = assetRepository.listByTenant(d.tenantId).filter((a) => !a.retiredAt).flatMap((a) => (a.hostname ?? '').split(/[\s,;]+/));
     externalRepository.upsertHosts(d.tenantId, d.id, hostsFromCt(d.domain, [...names, ...known]), stamp);
     const hosts = externalRepository.hosts(d.id).slice(0, MAX_HOSTS);
     let live = 0;

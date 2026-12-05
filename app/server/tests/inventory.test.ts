@@ -55,6 +55,14 @@ describe('inventory report mapping', () => {
     expect(m.find((x) => x.entry.tech === 'OpenSSH')!.package?.startsWith('rpm|')).toBe(true);
   });
 
+  it('knows when the container list is complete: "docker ok" and not cut short', () => {
+    expect(parseReport(head.join('\n'))).toMatchObject({ dockerListed: false, containersTruncated: false });
+    const many = Array.from({ length: 301 }, (_, i) => `container\tc${i}\timg:${i}\t\tid${i}`);
+    const r = parseReport([...head, 'docker\tok', ...many].join('\n'));
+    expect(r).toMatchObject({ dockerListed: true, containersTruncated: true });
+    expect(r.containers).toHaveLength(300);
+  });
+
   it('rejects reports without host or machine id and ignores junk lines', () => {
     expect(() => parseReport('host\tx\n')).toThrow(/machine id/);
     expect(() => parseReport(`machine\t${'c'.repeat(64)}\n`)).toThrow(/host name/);

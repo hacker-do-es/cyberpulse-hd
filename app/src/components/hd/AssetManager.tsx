@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Combine, Download, FileJson, FileUp, HardDrive, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { Archive, ArchiveRestore, ChevronDown, Combine, Download, FileJson, FileUp, HardDrive, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -106,6 +106,12 @@ const EMPTY: AssetInput = {
   name: '', type: 'server', criticality: 'medium', environment: '', hostname: '', ip: '', brand: '', model: '', owner: '', notes: '', stackItemIds: [],
 };
 
+/* "2026-12-05 20:15:00" (UTC) → local date. */
+function sqlDate(s: string): string {
+  const d = new Date(s.replace(' ', 'T') + 'Z');
+  return Number.isNaN(d.getTime()) ? s : d.toLocaleDateString();
+}
+
 function techLabel(t: TechStackItem): string {
   return t.version ? `${t.technology} ${t.version}` : t.technology;
 }
@@ -133,6 +139,11 @@ export default function AssetManager({ canEdit, refreshKey, onChanged }: { canEd
   const [editing, setEditing] = useState<{ id: number | null; values: AssetInput } | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<Asset | null>(null);
+  /* Retiring: the asset and the reason being typed. */
+  const [retiring, setRetiring] = useState<{ asset: Asset; reason: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  /* Retired assets are history: hidden unless asked for. */
+  const [state, setState] = useState<'active' | 'retired' | 'all'>('active');
   const [importOpen, setImportOpen] = useState(false);
   const [picked, setPicked] = useState<number[]>([]);
   const [mergeIds, setMergeIds] = useState<number[] | null>(null);
@@ -188,8 +199,40 @@ export default function AssetManager({ canEdit, refreshKey, onChanged }: { canEd
     }
   };
 
+  const retire = async () => {
+    if (!retiring || !retiring.reason.trim() || busy) return;
+    setBusy(true);
+    try {
+      const r = await assetApi.retire(retiring.asset.id, retiring.reason.trim());
+      toast.success(r.retired > 1
+        ? tr('{name} and {n} containers retired: {f} vulnerabilities resolved', { name: retiring.asset.name, n: r.retired - 1, f: r.findingsResolved })
+        : tr('{name} retired: {f} vulnerabilities resolved', { name: retiring.asset.name, f: r.findingsResolved }));
+      setRetiring(null);
+      await load();
+      onChanged?.();
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reactivate = async (a: Asset) => {
+    try {
+      await assetApi.reactivate(a.id);
+      toast.success(tr('{name} is active again', { name: a.name }));
+      await load();
+      onChanged?.();
+    } catch (err) {
+      notifyError(err);
+    }
+  };
+
+  const retiredCount = assets.filter((a) => a.retiredAt).length;
   const agentCount = assets.filter((a) => a.agent).length;
-  const visible = assets.filter((a) => origin === 'all' || (origin === 'agent' ? !!a.agent : !a.agent)).filter((a) =>
+  const visible = assets
+    .filter((a) => state === 'all' || (state === 'retired' ? !!a.retiredAt : !a.retiredAt))
+    .filter((a) => origin === 'all' || (origin === 'agent' ? !!a.agent : !a.agent)).filter((a) =>
     !filter || [a.name, a.hostname, a.ip, a.brand, a.model, a.environment, a.owner].join(' ').toLowerCase().includes(filter.toLowerCase())
   );
 
@@ -228,7 +271,7 @@ export default function AssetManager({ canEdit, refreshKey, onChanged }: { canEd
     >
       {canEdit && <DuplicateSuggestions assets={assets} refreshKey={version} onReview={(ids) => setMergeIds(ids)} />}
 
-      {(assets.length > 8 || agentCount > 0) && (
+      {(assets.length > 8 || agentCount > 0 || retiredCount > 0) && (
         <div className="mb-3 flex flex-wrap items-center gap-2">
           {assets.length > 8 && (
             <Input placeholder={tr('Filter {n} assets…', { n: assets.length })} value={filter} onChange={(e) => setFilter(e.target.value)} className={`${inputCls} max-w-xs`} />
@@ -243,7 +286,17 @@ export default function AssetManager({ canEdit, refreshKey, onChanged }: { canEd
               </select>
             </label>
           )}
-          {origin !== 'all' && <span className="text-xs text-text-tertiary">{tr('{n} shown', { n: visible.length })}</span>}
+          {retiredCount > 0 && (
+            <label className="flex items-center gap-2 text-xs text-text-secondary">
+              {tr('State')}
+              <select className={`${selectCls} w-auto`} value={state} onChange={(e) => setState(e.target.value as typeof state)}>
+                <option value="active">{tr('In service ({n})', { n: assets.length - retiredCount })}</option>
+                <option value="retired">{tr('Retired ({n})', { n: retiredCount })}</option>
+                <option value="all">{tr('All ({n})', { n: assets.length })}</option>
+              </select>
+            </label>
+          )}
+          {(origin !== 'all' || state !== 'all') && <span className="text-xs text-text-tertiary">{tr('{n} shown', { n: visible.length })}</span>}
         </div>
       )}
 
@@ -269,7 +322,7 @@ export default function AssetManager({ canEdit, refreshKey, onChanged }: { canEd
             </thead>
             <tbody>
               {visible.map((a) => (
-                <tr key={a.id} className="border-t border-border-default hover:bg-bg-elevated/50 align-top">
+                <tr key={a.id} className={`border-t border-border-default hover:bg-bg-elevated/50 align-top ${a.retiredAt ? 'opacity-60' : ''}`}>
                   {canEdit && (
                     <td className="px-2 py-2.5">
                       <input
@@ -286,7 +339,16 @@ export default function AssetManager({ canEdit, refreshKey, onChanged }: { canEd
                       {assetTypeLabel(a.type)}{a.environment ? ` · ${a.environment}` : ''}
                       {a.parentAssetId && assetName.get(a.parentAssetId) ? ` · ${tr('on {host}', { host: assetName.get(a.parentAssetId)! })}` : ''}
                       {a.agent && <span className="ml-1.5 align-middle"><Badge tone="accent">{tr('Agent')}</Badge></span>}
+                      {a.retiredAt && <span className="ml-1.5 align-middle"><Badge tone="warn">{tr('Retired')}</Badge></span>}
                     </div>
+                    {a.retiredAt && (
+                      <div className="text-[11px] text-text-tertiary mt-0.5">
+                        {a.retiredBy === 'agent'
+                          ? tr('Retired {date} by the agent: the container stopped showing up on its host', { date: sqlDate(a.retiredAt) })
+                          : tr('Retired {date} by {user}', { date: sqlDate(a.retiredAt), user: a.retiredBy ?? '—' })}
+                        {a.retiredReason && <span className="italic"> · “{a.retiredReason}”</span>}
+                      </div>
+                    )}
                   </td>
                   <td className="px-3 py-2"><CriticalityBadge value={a.criticality} /></td>
                   <td className="px-3 py-2 text-text-secondary font-jetbrains text-xs">
@@ -326,6 +388,25 @@ export default function AssetManager({ canEdit, refreshKey, onChanged }: { canEd
                       >
                         <Pencil size={14} />
                       </button>
+                      {a.retiredAt ? (
+                        <button
+                          onClick={() => void reactivate(a)}
+                          className="p-1.5 rounded text-text-tertiary hover:text-accent hover:bg-accent/10 cursor-pointer"
+                          aria-label={tr('Put {name} back in service', { name: a.name })}
+                          title={tr('Put back in service')}
+                        >
+                          <ArchiveRestore size={14} />
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => setRetiring({ asset: a, reason: '' })}
+                          className="p-1.5 rounded text-text-tertiary hover:text-medium hover:bg-medium/10 cursor-pointer"
+                          aria-label={tr('Retire {name}', { name: a.name })}
+                          title={tr('Retire: it no longer exists')}
+                        >
+                          <Archive size={14} />
+                        </button>
+                      )}
                       <button
                         onClick={() => setConfirmDelete(a)}
                         className="p-1.5 rounded text-text-tertiary hover:text-critical hover:bg-critical/10 cursor-pointer"
@@ -450,12 +531,44 @@ export default function AssetManager({ canEdit, refreshKey, onChanged }: { canEd
         />
       )}
 
+      <Dialog open={retiring !== null} onOpenChange={(o) => { if (!o) setRetiring(null); }}>
+        <DialogContent className="bg-bg-card border-border-default text-text-primary sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-rajdhani text-xl">{tr('Retire {name}', { name: retiring?.asset.name ?? '' })}</DialogTitle>
+            <DialogDescription className="text-text-secondary text-sm">
+              {tr('For an asset that no longer exists (removed container, decommissioned server). Its open vulnerabilities are closed as resolved with your reason, and it leaves news and digests. The history is kept, and you can put it back in service.')}
+            </DialogDescription>
+          </DialogHeader>
+          {retiring && assets.some((x) => x.parentAssetId === retiring.asset.id && !x.retiredAt) && (
+            <p className="text-xs text-medium">{tr('Its {n} containers are retired too.', { n: assets.filter((x) => x.parentAssetId === retiring.asset.id && !x.retiredAt).length })}</p>
+          )}
+          {retiring?.asset.agent && (
+            <p className="text-xs text-text-tertiary">{tr('If its inventory agent reports it again, it is back in service by itself and whatever is still vulnerable reopens.')}</p>
+          )}
+          <Field label={tr('Reason')}>
+            <Textarea
+              value={retiring?.reason ?? ''}
+              onChange={(e) => setRetiring((r) => (r ? { ...r, reason: e.target.value } : r))}
+              maxLength={300}
+              placeholder={tr('e.g. Container removed from the development machine')}
+              className={inputCls}
+              autoFocus
+            />
+          </Field>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" className="border-border-default bg-transparent text-text-secondary" onClick={() => setRetiring(null)}>{tr('Cancel')}</Button>
+            <Button disabled={!retiring?.reason.trim() || busy} onClick={() => void retire()}>{busy ? tr('Retiring…') : tr('Retire')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={confirmDelete !== null} onOpenChange={(o) => { if (!o) setConfirmDelete(null); }}>
         <DialogContent className="bg-bg-card border-border-default text-text-primary sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="font-rajdhani text-xl">{tr('Remove asset')}</DialogTitle>
             <DialogDescription className="text-text-secondary text-sm">
               {tr('Remove {name}? It is unlinked from the stack; the technologies stay.', { name: confirmDelete?.name ?? '' })}
+              {' '}{tr('Its vulnerabilities and their history are deleted too: if it no longer exists, retire it instead.')}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2">

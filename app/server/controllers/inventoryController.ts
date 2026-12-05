@@ -57,11 +57,11 @@ export const inventoryController = {
     inventoryTokenRepository.markUsed(row.id, req.ip ?? null);
     audit({
       action: 'inventory.report',
-      detail: `ok asset=${result.assetName}${result.created ? ' (new)' : ''} tech=${result.technologies} removed=${result.removed} containers=${result.containers} (+${result.containersCreated}) token=${row.prefix}`,
+      detail: `ok asset=${result.assetName}${result.created ? ' (new)' : ''} tech=${result.technologies} removed=${result.removed} containers=${result.containers} (+${result.containersCreated} -${result.containersRetired}) reactivated=${result.reactivated} token=${row.prefix}`,
       tenantId: row.tenantId,
       ip: req.ip ?? null,
     });
-    res.json({ ok: true, asset: result.assetName, created: result.created, technologies: result.technologies, removed: result.removed, containers: result.containers });
+    res.json({ ok: true, asset: result.assetName, created: result.created, technologies: result.technologies, removed: result.removed, containers: result.containers, containersRetired: result.containersRetired, reactivated: result.reactivated });
     /* Distro packages are checked against OSV in the background. */
     setImmediate(() => void runOsvJob());
   },
@@ -121,7 +121,9 @@ export const inventoryController = {
           osVersion: asset.osVersion,
           agentVersion: asset.agentVersion,
           lastReportAt: asset.lastReportAt,
-          stale: last < staleBefore,
+          /* A retired asset is not expected to report. */
+          stale: !asset.retiredAt && last < staleBefore,
+          retiredAt: asset.retiredAt,
           technologies,
         };
       }),

@@ -280,7 +280,10 @@ function eventText(e: FindingEvent): string {
         : tr('Status: {from} → {to}', { from: statusLabel(e.fromValue ?? ''), to: statusLabel(st) });
     }
     case 'assign': return e.toValue ? tr('Assigned to {user}', { user: e.toValue }) : tr('Owner removed');
-    case 'resolved': return tr('Resolved: no longer detected');
+    case 'resolved':
+      if (e.toValue === 'retired-agent') return tr('Resolved: the container is gone (asset retired by the agent)');
+      if (e.toValue === 'retired') return tr('Resolved: asset retired');
+      return tr('Resolved: no longer detected');
     case 'reappeared': return e.fromValue === 'in_progress' ? tr('Detected again: back to open') : tr('Detected again');
     case 'expired': return tr('Risk acceptance expired: back to open');
     default: return e.type;

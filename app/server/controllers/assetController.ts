@@ -12,6 +12,9 @@ import { githubRepository } from '../repositories/githubRepository';
 import { ignoreRepository } from '../useCases/syncGithub';
 import { tenantRepository } from '../repositories/tenantRepository';
 import { assetSbom, companySbom, sbomFilename, SBOM_MEDIA_TYPE } from '../services/sbom/cyclonedx';
+import { refreshFindings } from '../services/vuln/findings';
+
+const MAX_RETIRE_REASON = 300;
 
 function sbomDownload(res: express.Response, filename: string, bom: unknown) {
   res.setHeader('Content-Type', `${SBOM_MEDIA_TYPE}; charset=utf-8`);
@@ -46,6 +49,10 @@ function assetItem(row: AssetRow, stackItemIds: number[] = [], stackVersions: Re
     parentAssetId: row.parentAssetId ?? undefined,
     osName: row.osName ?? undefined,
     lastReportAt: row.lastReportAt ?? undefined,
+    /* Retired (dado de baja): by a username, or 'agent' (container gone). */
+    retiredAt: row.retiredAt ?? undefined,
+    retiredReason: row.retiredReason ?? undefined,
+    retiredBy: row.retiredBy ?? undefined,
     /* stack row id → version installed on this asset (absent = the row's). */
     stackVersions: Object.fromEntries(Object.entries(stackVersions).filter(([, v]) => v)),
     createdAt: row.createdAt,
@@ -162,7 +169,7 @@ export const assetController = {
   companySbom(req: express.Request, res: express.Response, appVersion: string) {
     const tid = tenantOf(req);
     const name = tenantRepository.findById(tid)?.name ?? 'company';
-    const bom = companySbom(name, assetRepository.listByTenant(tid), assetRepository.software(tid), appVersion);
+    const bom = companySbom(name, assetRepository.listByTenant(tid).filter((a) => !a.retiredAt), assetRepository.software(tid), appVersion);
     audit({ action: 'assets.sbom', detail: `company assets=${bom.components.length}`, tenantId: tid, userId: req.auth?.user.id ?? null, username: req.auth?.user.username ?? null, ip: req.ip ?? null });
     sbomDownload(res, sbomFilename(name), bom);
   },
@@ -189,7 +196,7 @@ export const assetController = {
 
   /* Likely duplicates, for the "review and merge" list. */
   duplicates(req: express.Request, res: express.Response) {
-    res.json({ pairs: findDuplicates(assetRepository.listByTenant(tenantOf(req))) });
+    res.json({ pairs: findDuplicates(assetRepository.listByTenant(tenantOf(req)).filter((a) => !a.retiredAt)) });
   },
 
   /* POST /assets/merge {targetId, sourceIds, values?, preview?}: with
@@ -219,6 +226,41 @@ export const assetController = {
       ip: req.ip ?? null,
     });
     res.json({ item: assetItem(row, assetRepository.stackItemsByAsset(tid).get(row.id) ?? [], assetRepository.versionsByAsset(tid).get(row.id)) });
+  },
+
+  /* POST /assets/:id/retire { reason }: it no longer exists. Its findings
+     (and those of its containers) resolve with the reason; history stays. */
+  async retire(req: express.Request, res: express.Response) {
+    const tid = tenantOf(req);
+    const id = idParam(req);
+    const asset = assetRepository.findInTenant(id, tid);
+    if (!asset) throw notFound('Asset not found');
+    if (asset.retiredAt) throw conflict('The asset is already retired');
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (!reason) throw badRequest('Say why the asset is retired');
+    if (reason.length > MAX_RETIRE_REASON) throw badRequest(`The reason is too long (max ${MAX_RETIRE_REASON} characters)`);
+    const by = req.auth?.user.username ?? 'unknown';
+    const ids = assetRepository.retire(id, tid, reason, by);
+    audit({
+      action: 'asset.retire',
+      detail: `#${id} "${asset.name}"${ids.length > 1 ? ` and ${ids.length - 1} container(s)` : ''}: ${reason}`,
+      tenantId: tid, userId: req.auth?.user.id ?? null, username: by, ip: req.ip ?? null,
+    });
+    const r = await refreshFindings(tid);
+    res.json({ retired: ids.length, findingsResolved: r.resolved, item: assetItem(assetRepository.findInTenant(id, tid)!, assetRepository.stackItemsByAsset(tid).get(id) ?? [], assetRepository.versionsByAsset(tid).get(id)) });
+  },
+
+  /* POST /assets/:id/reactivate: back in service; findings still detected
+     reopen at once. */
+  async reactivate(req: express.Request, res: express.Response) {
+    const tid = tenantOf(req);
+    const id = idParam(req);
+    const asset = assetRepository.findInTenant(id, tid);
+    if (!asset) throw notFound('Asset not found');
+    if (!assetRepository.reactivate(id, tid)) throw conflict('The asset is not retired');
+    audit({ action: 'asset.reactivate', detail: `#${id} "${asset.name}"`, tenantId: tid, userId: req.auth?.user.id ?? null, username: req.auth?.user.username ?? null, ip: req.ip ?? null });
+    await refreshFindings(tid);
+    res.json({ item: assetItem(assetRepository.findInTenant(id, tid)!, assetRepository.stackItemsByAsset(tid).get(id) ?? [], assetRepository.versionsByAsset(tid).get(id)) });
   },
 
   remove(req: express.Request, res: express.Response) {

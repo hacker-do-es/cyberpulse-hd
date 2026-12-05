@@ -180,6 +180,15 @@ export const assets = sqliteTable('assets', {
   lastReportAt: text('last_report_at'),
   /* A container (or VM) reported by the agent of the host it runs on. */
   parentAssetId: integer('parent_asset_id').references((): AnySQLiteColumn => assets.id, { onDelete: 'set null' }),
+  /* Retired (dado de baja): no longer exists, so its findings resolve and it
+     drops out of news and digests; history is kept. By a person (username)
+     or by the agent ('agent': a container missing from consecutive reports
+     of its host). Cleared when the agent reports the asset again.
+     missingReports = consecutive host reports without this container. */
+  retiredAt: text('retired_at'),
+  retiredReason: text('retired_reason'),
+  retiredBy: text('retired_by'),
+  missingReports: integer('missing_reports').notNull().default(0),
 }, (t) => [
   uniqueIndex('idx_assets_tenant_agent').on(t.tenantId, t.agentId),
   uniqueIndex('idx_assets_tenant_name').on(t.tenantId, sql`${t.name} COLLATE NOCASE`),

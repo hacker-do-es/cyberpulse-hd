@@ -121,11 +121,15 @@ export interface Asset {
   parentAssetId?: number;
   osName?: string;
   lastReportAt?: string;
+  /* Retired (dado de baja): by a username, or 'agent' (its container is gone). */
+  retiredAt?: string;
+  retiredReason?: string;
+  retiredBy?: string;
   /* stack row id → version installed on this asset (absent = the row's). */
   stackVersions?: Record<number, string>;
 }
 
-export type AssetInput = Omit<Asset, 'id' | 'stackItemIds' | 'stackVersions' | 'agent' | 'parentAssetId' | 'osName' | 'lastReportAt'> & {
+export type AssetInput = Omit<Asset, 'id' | 'stackItemIds' | 'stackVersions' | 'agent' | 'parentAssetId' | 'osName' | 'lastReportAt' | 'retiredAt' | 'retiredReason' | 'retiredBy'> & {
   stackItemIds?: number[];
   stackVersions?: Record<number, string | null>;
 };
@@ -135,6 +139,8 @@ export const assetApi = {
   create: (a: AssetInput) => call<{ item: Asset }>('POST', '/api/assets', a).then((r) => r.item),
   update: (id: number, a: AssetInput) => call<{ item: Asset }>('PUT', `/api/assets/${id}`, a).then((r) => r.item),
   remove: (id: number) => call<{ success: true }>('DELETE', `/api/assets/${id}`),
+  retire: (id: number, reason: string) => call<{ retired: number; findingsResolved: number; item: Asset }>('POST', `/api/assets/${id}/retire`, { reason }),
+  reactivate: (id: number) => call<{ item: Asset }>('POST', `/api/assets/${id}/reactivate`).then((r) => r.item),
   duplicates: () => call<{ pairs: AssetDuplicate[] }>('GET', '/api/assets/duplicates').then((r) => r.pairs),
   mergePreview: (targetId: number, sourceIds: number[]) =>
     call<{ values: AssetMergeValues }>('POST', '/api/assets/merge', { targetId, sourceIds, preview: true }).then((r) => r.values),
@@ -555,6 +561,7 @@ export interface InventoryAgent {
   agentVersion: string | null;
   lastReportAt: string | null;
   stale: boolean;
+  retiredAt: string | null;
   technologies: number;
 }
 

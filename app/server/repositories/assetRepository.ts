@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { getDb } from '../db/client';
 import { assets, stackItemAssets, techStack, type AssetCriticality, type AssetRow, type AssetType, type SoftwareSource } from '../db/schema';
 
@@ -96,6 +96,24 @@ export const assetRepository = {
       .returning().get();
   },
 
+  /* Retires an asset and the active containers running on it. Returns
+     the ids retired (none when it was already retired). */
+  retire(id: number, tenantId: number, reason: string, by: string): number[] {
+    return getDb().update(assets)
+      .set({ retiredAt: sql`CURRENT_TIMESTAMP`, retiredReason: reason, retiredBy: by, updatedAt: sql`CURRENT_TIMESTAMP` })
+      .where(and(eq(assets.tenantId, tenantId), isNull(assets.retiredAt), or(eq(assets.id, id), eq(assets.parentAssetId, id))))
+      .returning({ id: assets.id }).all().map((r) => r.id);
+  },
+
+  /* Active again (only this asset: its containers come back when the agent
+     reports them, or one by one). */
+  reactivate(id: number, tenantId: number): boolean {
+    return getDb().update(assets)
+      .set({ retiredAt: null, retiredReason: null, retiredBy: null, missingReports: 0, updatedAt: sql`CURRENT_TIMESTAMP` })
+      .where(and(eq(assets.id, id), eq(assets.tenantId, tenantId), sql`${assets.retiredAt} IS NOT NULL`))
+      .run().changes > 0;
+  },
+
   delete(id: number, tenantId: number): boolean {
     return getDb().delete(assets).where(and(eq(assets.id, id), eq(assets.tenantId, tenantId))).run().changes > 0;
   },
@@ -105,7 +123,8 @@ export const assetRepository = {
     const rows = getDb().select({ stackItemId: stackItemAssets.stackItemId, asset: assets })
       .from(stackItemAssets)
       .innerJoin(assets, eq(assets.id, stackItemAssets.assetId))
-      .where(eq(assets.tenantId, tenantId))
+      /* Retired assets run nothing any more. */
+      .where(and(eq(assets.tenantId, tenantId), isNull(assets.retiredAt)))
       .orderBy(asc(sql`${assets.name} COLLATE NOCASE`))
       .all();
     const map = new Map<number, AssetRef[]>();
@@ -126,7 +145,8 @@ export const assetRepository = {
     })
       .from(stackItemAssets)
       .innerJoin(assets, eq(assets.id, stackItemAssets.assetId))
-      .where(eq(assets.tenantId, tenantId))
+      /* Retired assets run nothing any more. */
+      .where(and(eq(assets.tenantId, tenantId), isNull(assets.retiredAt)))
       .orderBy(asc(sql`${assets.name} COLLATE NOCASE`))
       .all();
     const map = new Map<number, Array<{ asset: AssetRef; version: string | null; package?: string | null; osvCves?: string | null; osvCheckedAt?: string | null }>>();

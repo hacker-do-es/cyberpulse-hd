@@ -15,6 +15,7 @@
      pkg      <dpkg|rpm|apk> <name> <version> <source name> <source version>
      app      <DisplayName> <DisplayVersion> <Publisher>        (Windows)
      image    <image reference> <org.opencontainers.image.version label>   (agent 1.0.0)
+     docker   ok     (agent 1.2.0: the container list below is complete)
      container <name> <image reference> <version label> <container id>
      cos      <container> <ID> <ID_LIKE> <VERSION_ID> <PRETTY_NAME>
      cpkg     <container> <dpkg|rpm|apk> <name> <version> <source name> <source version>
@@ -40,6 +41,11 @@ export interface ParsedReport {
   images: Array<{ ref: string; label: string }>;
   /* Running containers, each reported as its own asset. */
   containers: ParsedContainer[];
+  /* "docker ok" (agent 1.2.0+): Docker answered, so a container missing
+     from the list is really gone. Older agents and Windows never say it. */
+  dockerListed: boolean;
+  /* More containers than MAX_CONTAINERS: the rest were not read. */
+  containersTruncated: boolean;
 }
 
 export interface ParsedContainer {
@@ -68,6 +74,7 @@ export function parseReport(text: string): ParsedReport {
   const r: ParsedReport = {
     agentVersion: null, hostname: null, fqdn: null, machineId: null, type: null, os: null, winOs: null,
     kernel: null, vendor: null, model: null, ips: [], packages: [], apps: [], images: [], containers: [],
+    dockerListed: false, containersTruncated: false,
   };
   const containers = new Map<string, ParsedContainer>();
   for (const line of lines) {
@@ -93,9 +100,11 @@ export function parseReport(text: string): ParsedReport {
         break;
       case 'app': if (f[0]) r.apps.push({ name: f[0], version: f[1] || '', publisher: f[2] || '' }); break;
       case 'image': if (f[0]) r.images.push({ ref: f[0], label: f[1] || '' }); break;
+      case 'docker': if (f[0] === 'ok') r.dockerListed = true; break;
       case 'container':
-        if (f[0] && f[1] && !containers.has(f[0]) && containers.size < MAX_CONTAINERS) {
-          containers.set(f[0], { name: f[0], image: f[1], label: f[2] || '', id: f[3] || '', os: null, packages: [] });
+        if (f[0] && f[1] && !containers.has(f[0])) {
+          if (containers.size >= MAX_CONTAINERS) r.containersTruncated = true;
+          else containers.set(f[0], { name: f[0], image: f[1], label: f[2] || '', id: f[3] || '', os: null, packages: [] });
         }
         break;
       case 'cos': {

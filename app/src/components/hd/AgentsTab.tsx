@@ -139,6 +139,7 @@ function AgentRow({ a, nested, extra }: { a: InventoryAgent; nested?: boolean; e
       <td className="px-3 py-2 whitespace-nowrap">
         <span className="text-text-secondary text-xs" title={last?.toLocaleString() ?? ''}>{last ? timeAgo(last) : '—'}</span>
         {a.stale && <span className="ml-2"><Badge tone="warn">{tr('Stale')}</Badge></span>}
+        {a.retiredAt && <span className="ml-2"><Badge>{tr('Retired')}</Badge></span>}
       </td>
       <td className="px-3 py-2 text-[11px] font-jetbrains text-text-tertiary">{a.agentVersion ?? '—'}</td>
     </tr>

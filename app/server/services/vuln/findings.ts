@@ -14,7 +14,7 @@
 import { config } from '../../config';
 import type { AssetFindingRow } from '../../db/schema';
 import { cveRepository } from '../../repositories/cveRepository';
-import { findingRepository, type FindingDraft, type OpenFinding } from '../../repositories/findingRepository';
+import { findingRepository, type FindingDraft, type OpenFinding, type RetiredInfo } from '../../repositories/findingRepository';
 import { fromSqlUtc, toSqlUtc } from '../schedule';
 import { getStackNewsWithAssets } from '../stackNews';
 import { requestCves } from './cveSync';
@@ -58,6 +58,8 @@ function packageName(pkg: string | null): string | null {
 interface Collected {
   drafts: FindingDraft[];
   unsettled: Set<number>;
+  /* Retired asset id → who and why, noted on the findings that resolve. */
+  retired: Map<number, RetiredInfo>;
 }
 
 /* Gathers the current findings of a company (no writes). */
@@ -133,8 +135,14 @@ export async function collectFindings(tenantId: number): Promise<Collected> {
   const missing = cves.filter((c) => !records.has(c));
   if (missing.length) requestCves(missing);
 
+  /* Retired assets no longer exist: whatever the sources still say about
+     them is dropped, so their open findings resolve (with the reason). */
+  const retired = findingRepository.retiredAssets(tenantId);
+  for (const id of retired.keys()) unsettled.delete(id);
+
   const drafts: FindingDraft[] = [];
   for (const d of byKey.values()) {
+    if (retired.has(d.assetId)) continue;
     const cvss = d.cveId ? records.get(d.cveId)?.data?.cvss ?? null : null;
     const { techs, ...rest } = d;
     drafts.push({
@@ -145,12 +153,12 @@ export async function collectFindings(tenantId: number): Promise<Collected> {
       url: rest.url ?? vulnUrl(rest.vulnId),
     });
   }
-  return { drafts, unsettled };
+  return { drafts, unsettled, retired };
 }
 
 export async function refreshFindings(tenantId: number, now = new Date()): Promise<{ open: number; added: number; resolved: number }> {
-  const { drafts, unsettled } = await collectFindings(tenantId);
-  const r = findingRepository.apply(tenantId, drafts, toSqlUtc(now), unsettled);
+  const { drafts, unsettled, retired } = await collectFindings(tenantId);
+  const r = findingRepository.apply(tenantId, drafts, toSqlUtc(now), unsettled, retired);
   return { open: drafts.length, ...r };
 }
 

@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { createHash } from 'crypto';
 import { getDb } from '../db/client';
 import { assets, stackItemAssets, techStack, type AssetRow } from '../db/schema';
@@ -12,7 +12,11 @@ import { parseIps } from '../services/assetValidation';
      row is created when the company does not have it yet);
    - technologies the agent added earlier and no longer reports are removed
      after two consecutive reports without them. Links someone added by hand
-     are updated but never removed. */
+     are updated but never removed;
+   - a container missing from two consecutive reports of its host is
+     retired (its findings resolve), only when the report says Docker could
+     be listed (agent 1.2.0+) and the list was not cut short;
+   - a retired asset the agent reports again is active again. */
 
 export const MISSING_REPORTS_TO_REMOVE = 2;
 
@@ -25,7 +29,12 @@ export interface IngestResult {
   removed: number;
   containers: number;
   containersCreated: number;
+  containersRetired: number;
+  reactivated: number;
 }
+
+/* Back in a report: no longer retired. */
+const ACTIVE = { retiredAt: null, retiredReason: null, retiredBy: null, missingReports: 0 };
 
 function safeIps(ips: string[]): string | null {
   for (let n = ips.length; n > 0; n--) {
@@ -80,9 +89,11 @@ export function ingestInventoryReport(tenantId: number, text: string): IngestRes
       updatedAt: sql`CURRENT_TIMESTAMP`,
     };
     const ip = safeIps(report.ips);
+    let reactivated = asset?.retiredAt ? 1 : 0;
     if (asset) {
       tx.update(assets).set({
         ...common,
+        ...ACTIVE,
         hostname: (report.fqdn || report.hostname!).slice(0, 253),
         ...(ip ? { ip } : {}),
         ...(!asset.brand && report.vendor ? { brand: report.vendor.slice(0, 100) } : {}),
@@ -117,6 +128,7 @@ export function ingestInventoryReport(tenantId: number, text: string): IngestRes
 
     /* ---- containers: one asset each, linked to this host ---- */
     let containersCreated = 0;
+    const reported = new Set<number>();
     for (const c of report.containers) {
       const agentId = createHash('sha256').update(`${report.machineId}|container|${c.name}`).digest('hex');
       const osName = c.os?.pretty || null;
@@ -132,7 +144,8 @@ export function ingestInventoryReport(tenantId: number, text: string): IngestRes
       };
       let ca = tx.select().from(assets).where(and(eq(assets.tenantId, tenantId), eq(assets.agentId, agentId))).get();
       if (ca) {
-        tx.update(assets).set(fields).where(eq(assets.id, ca.id)).run();
+        if (ca.retiredAt) reactivated++;
+        tx.update(assets).set({ ...fields, ...ACTIVE }).where(eq(assets.id, ca.id)).run();
       } else {
         const base = `${c.name} (${asset!.name})`.slice(0, 96);
         let name = base;
@@ -151,12 +164,33 @@ export function ingestInventoryReport(tenantId: number, text: string): IngestRes
         }).returning().get();
         containersCreated++;
       }
+      reported.add(ca!.id);
       applyTechnologies(tx, tenantId, ca!.id, mapContainer(c), rows, counters);
+    }
+
+    /* Containers of this host the agent made earlier and did not report. */
+    let containersRetired = 0;
+    if (report.dockerListed && !report.containersTruncated) {
+      const known = tx.select({ id: assets.id, missingReports: assets.missingReports }).from(assets).where(and(
+        eq(assets.tenantId, tenantId), eq(assets.parentAssetId, assetId), eq(assets.type, 'container'),
+        isNotNull(assets.agentId), isNull(assets.retiredAt),
+      )).all();
+      for (const k of known) {
+        if (reported.has(k.id)) continue;
+        const missing = k.missingReports + 1;
+        if (missing >= MISSING_REPORTS_TO_REMOVE) {
+          tx.update(assets).set({ retiredAt: sql`CURRENT_TIMESTAMP`, retiredBy: 'agent', retiredReason: null, missingReports: missing, updatedAt: sql`CURRENT_TIMESTAMP` })
+            .where(eq(assets.id, k.id)).run();
+          containersRetired++;
+        } else {
+          tx.update(assets).set({ missingReports: missing }).where(eq(assets.id, k.id)).run();
+        }
+      }
     }
 
     return {
       assetId, assetName: asset!.name, created, technologies: host.technologies, stackRowsCreated: counters.stackRowsCreated, removed: host.removed,
-      containers: report.containers.length, containersCreated,
+      containers: report.containers.length, containersCreated, containersRetired, reactivated,
     };
   });
 }

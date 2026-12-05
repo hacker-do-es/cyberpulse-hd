@@ -60,6 +60,13 @@ function toOpen(r: { f: AssetFindingRow; asset: OpenFinding['asset']; intel: Ope
   return { ...r.f, asset: r.asset, intel: i && i.kev !== null ? i : null };
 }
 
+/* Why a retired asset's findings resolved, for their history: "retired"
+   (by a person, named) or "retired-agent" (container gone), and the reason. */
+export interface RetiredInfo {
+  by: string | null;
+  reason: string | null;
+}
+
 export const findingRepository = {
   /* Agent and repository packages with the CVEs OSV reported for them. */
   osvLinks(tenantId: number) {
@@ -85,7 +92,14 @@ export const findingRepository = {
   /* Stores the current findings: new ones are inserted, known ones updated
      (and reopened), open ones no longer found are resolved, except those of
      `unsettled` assets (data still being checked). */
-  apply(tenantId: number, drafts: FindingDraft[], now: string, unsettled: Set<number>): { added: number; resolved: number } {
+  /* Retired assets of a company, with who retired them and why. */
+  retiredAssets(tenantId: number): Map<number, RetiredInfo> {
+    const rows = getDb().select({ id: assets.id, reason: assets.retiredReason, by: assets.retiredBy }).from(assets)
+      .where(and(eq(assets.tenantId, tenantId), isNotNull(assets.retiredAt))).all();
+    return new Map(rows.map((r) => [r.id, { by: r.by, reason: r.reason }]));
+  },
+
+  apply(tenantId: number, drafts: FindingDraft[], now: string, unsettled: Set<number>, retired: Map<number, RetiredInfo> = new Map()): { added: number; resolved: number } {
     let added = 0;
     let resolved = 0;
     getDb().transaction((tx) => {
@@ -116,7 +130,11 @@ export const findingRepository = {
       for (const [key, r] of existing) {
         if (seen.has(key) || r.resolvedAt || unsettled.has(r.assetId)) continue;
         tx.update(assetFindings).set({ resolvedAt: now }).where(eq(assetFindings.id, r.id)).run();
-        tx.insert(findingEvents).values({ tenantId, findingId: r.id, type: 'resolved', fromValue: r.status, createdAt: now }).run();
+        const why = retired.get(r.assetId);
+        tx.insert(findingEvents).values({
+          tenantId, findingId: r.id, type: 'resolved', fromValue: r.status, createdAt: now,
+          ...(why ? { toValue: why.by === 'agent' ? 'retired-agent' : 'retired', note: why.reason, username: why.by === 'agent' ? null : why.by } : {}),
+        }).run();
         resolved++;
       }
     });

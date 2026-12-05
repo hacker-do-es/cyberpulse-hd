@@ -1671,6 +1671,131 @@ describe('inventory agents: containers', () => {
   });
 });
 
+describe('retired assets', () => {
+  const root = new Client();
+  const admin = new Client();
+  const member = new Client();
+  let token = '';
+  const post = (body: string) => fetch(`${base}/api/inventory/report`, {
+    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'text/plain' }, body,
+  }).then((r) => r.json());
+  const container = (name: string) => [
+    `container\t${name}\t${name}:latest\t\t${name}id`,
+    `cos\t${name}\talpine\t\t3.21.3\tAlpine Linux v3.21`,
+    `cpkg\t${name}\tapk\tlibssl3\t3.3.3-r0\topenssl\t3.3.3-r0`,
+  ];
+  const report = (names: string[], dockerOk = true) => [
+    'agent\t1.2.0', 'host\tdev01', `machine\t${'f'.repeat(64)}`, 'type\tworkstation',
+    'os\tpop\tubuntu debian\t24.04\tPop!_OS 24.04 LTS',
+    ...(dockerOk ? ['docker\tok'] : []),
+    ...names.flatMap(container),
+  ].join('\n');
+
+  it('retires a container gone from two reports, and any asset by hand; findings resolve with the reason and reopen on return', async () => {
+    const { setOsvTransport, runOsvJob } = await import('../services/vuln/osv');
+    const { setCveTransport } = await import('../services/vuln/cveSync');
+    const { refreshFindings } = await import('../services/vuln/findings');
+    setCveTransport(async () => new Response('{}', { status: 404 }), 0);
+    setOsvTransport(async (url: string, init?: RequestInit) => {
+      if (url.includes('/v1/vulns/')) return new Response('{}', { status: 404 });
+      const body = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({
+        results: body.queries.map((q: any) => ({ vulns: q.package.name === 'openssl' ? [{ id: 'ALPINE-CVE-2025-9230' }] : [] })),
+      }), { status: 200 });
+    });
+    try {
+      await root.login('root', PW);
+      expect((await root.req('POST', '/api/admin/tenants', { name: 'Retireco', language: 'es', admin: { username: 'rtad', password: PW } })).status).toBe(201);
+      await admin.login('rtad', PW);
+      expect((await admin.req('POST', '/api/users', { username: 'rtmb', password: PW, role: 'member' })).status).toBe(201);
+      await member.login('rtmb', PW);
+      const tenantId = (await admin.req('GET', '/api/auth/me')).body.activeTenant.id;
+      token = (await admin.req('POST', '/api/inventory/tokens', { name: 'dev' })).body.token;
+
+      expect(await post(report(['adminer', 'web']))).toMatchObject({ ok: true, containers: 2, containersRetired: 0 });
+      const { getSqlite } = await import('../db/client');
+      /* The OSV check also starts in the background after each report: wait
+         until every package has been checked (a second run would return at
+         once while the first one is still going). */
+      const pending = () => (getSqlite().prepare(
+        `SELECT count(*) AS n FROM stack_item_assets l JOIN assets a ON a.id = l.asset_id WHERE a.tenant_id = ? AND l.package IS NOT NULL AND l.osv_checked_at IS NULL`,
+      ).get(tenantId) as { n: number }).n;
+      for (let i = 0; i < 100 && pending() > 0; i++) {
+        await runOsvJob();
+        await new Promise((res) => setTimeout(res, 20));
+      }
+      expect(pending()).toBe(0);
+      await refreshFindings(tenantId);
+      /* Resolved findings are not listed: read them from the table. */
+      const byAsset = async () => Object.fromEntries(getSqlite().prepare(
+        `SELECT f.id, f.resolved_at AS resolvedAt, a.name FROM asset_findings f JOIN assets a ON a.id = f.asset_id WHERE f.tenant_id = ?`,
+      ).all(tenantId).map((x: any) => [x.name, x]));
+      let f = await byAsset();
+      expect(Object.keys(f).sort()).toEqual(['adminer (dev01)', 'web (dev01)']);
+      const adminerFinding = f['adminer (dev01)'].id;
+      const assetsNow = async () => Object.fromEntries((await admin.req('GET', '/api/assets')).body.assets.map((a: any) => [a.name, a]));
+
+      /* Gone once: not yet. A report without "docker ok" (older agent, or
+         Docker down) proves nothing and is not counted. */
+      expect((await post(report(['web']))).containersRetired).toBe(0);
+      expect((await post(report([], false))).containersRetired).toBe(0);
+      expect((await assetsNow())['adminer (dev01)'].retiredAt).toBeUndefined();
+      /* Gone twice: retired by the agent. */
+      expect((await post(report(['web']))).containersRetired).toBe(1);
+      let a = await assetsNow();
+      expect(a['adminer (dev01)']).toMatchObject({ retiredBy: 'agent' });
+      expect(a['adminer (dev01)'].retiredAt).toBeTruthy();
+      expect(a['web (dev01)'].retiredAt).toBeUndefined();
+      await refreshFindings(tenantId);
+      f = await byAsset();
+      expect(f['adminer (dev01)'].resolvedAt).toBeTruthy();
+      expect(f['web (dev01)'].resolvedAt).toBeNull();
+      let ev = (await admin.req('GET', `/api/risk/findings/${adminerFinding}/events`)).body.events;
+      expect(ev.at(-1)).toMatchObject({ type: 'resolved', toValue: 'retired-agent' });
+      /* A retired asset runs nothing: out of the stack's asset lists (news, digests). */
+      const stack = (await admin.req('GET', '/api/tech-stack')).body.stack;
+      expect(stack.find((s: any) => s.technology === 'OpenSSL').assets.map((x: any) => x.name)).toEqual(['web (dev01)']);
+      expect((await admin.req('GET', '/api/inventory/agents')).body.agents.find((x: any) => x.name === 'adminer (dev01)')).toMatchObject({ stale: false });
+      expect((await admin.req('GET', '/api/inventory/agents')).body.agents.find((x: any) => x.name === 'adminer (dev01)').retiredAt).toBeTruthy();
+
+      /* Back in a report: active again, the finding reopens. */
+      expect(await post(report(['adminer', 'web']))).toMatchObject({ reactivated: 1 });
+      expect((await assetsNow())['adminer (dev01)'].retiredAt).toBeUndefined();
+      await refreshFindings(tenantId);
+      expect((await byAsset())['adminer (dev01)'].resolvedAt).toBeNull();
+      ev = (await admin.req('GET', `/api/risk/findings/${adminerFinding}/events`)).body.events;
+      expect(ev.at(-1)).toMatchObject({ type: 'reappeared' });
+
+      /* By hand: a reason is required, read-only users cannot, the host
+         takes its containers with it. */
+      const host = (await assetsNow())['dev01'];
+      expect((await admin.req('POST', `/api/assets/${host.id}/retire`, { reason: '  ' })).status).toBe(400);
+      expect((await member.req('POST', `/api/assets/${host.id}/retire`, { reason: 'x' })).status).toBe(403);
+      const r = await admin.req('POST', `/api/assets/${host.id}/retire`, { reason: 'Equipo reinstalado' });
+      expect(r.status).toBe(200);
+      expect(r.body).toMatchObject({ retired: 3, findingsResolved: 2, item: { retiredBy: 'rtad', retiredReason: 'Equipo reinstalado' } });
+      expect((await admin.req('POST', `/api/assets/${host.id}/retire`, { reason: 'again' })).status).toBe(409);
+      f = await byAsset();
+      expect(f['web (dev01)'].resolvedAt).toBeTruthy();
+      ev = (await admin.req('GET', `/api/risk/findings/${f['web (dev01)'].id}/events`)).body.events;
+      expect(ev.at(-1)).toMatchObject({ type: 'resolved', toValue: 'retired', username: 'rtad', note: 'Equipo reinstalado' });
+      /* Out of the active views. */
+      expect((await admin.req('GET', '/api/risk/findings')).body.findings).toEqual([]);
+      const logs = (await root.req('GET', '/api/admin/logs?limit=200')).body;
+      expect(JSON.stringify(logs)).toContain('asset.retire');
+
+      /* Reactivating by hand: only that asset. */
+      expect((await admin.req('POST', `/api/assets/${host.id}/reactivate`)).status).toBe(200);
+      expect((await admin.req('POST', `/api/assets/${host.id}/reactivate`)).status).toBe(409);
+      a = await assetsNow();
+      expect(a['dev01'].retiredAt).toBeUndefined();
+      expect(a['web (dev01)'].retiredAt).toBeTruthy();
+    } finally {
+      setOsvTransport(null);
+    }
+  });
+});
+
 describe('merging duplicate assets', () => {
   const root = new Client();
   const admin = new Client();
