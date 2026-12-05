@@ -213,9 +213,13 @@ export const stackItemAssets = sqliteTable('stack_item_assets', {
   /* Agent-reported distro package ("Debian:13|openssh" = OSV ecosystem and
      source package), checked against OSV, which knows the distro's
      backported fixes; osvCves = CVE ids OSV says affect this exact package
-     version. missingCount = consecutive agent reports without it. */
+     version. missingCount = consecutive agent reports without it.
+     osvDetail = what the distro tracker says of each of those CVEs:
+     { "CVE-…": { fix: "<distro version>" | null, prio: "low" | … | null } },
+     fix null = the distro has not released a fix yet. */
   package: text('package'),
   osvCves: text('osv_cves'),
+  osvDetail: text('osv_detail'),
   osvCheckedAt: text('osv_checked_at'),
   missingCount: integer('missing_count').notNull().default(0),
 }, (t) => [
@@ -564,6 +568,11 @@ export const assetFindings = sqliteTable('asset_findings', {
   severity: text('severity'),
   cvss: real('cvss'),
   url: text('url'),
+  /* The vendor (Ubuntu/Debian) has not released a fix: updating does not
+     help yet. vendorPriority = the vendor's own rating (negligible, low,
+     medium, high, critical), when it gave one. */
+  noFix: integer('no_fix', { mode: 'boolean' }).notNull().default(false),
+  vendorPriority: text('vendor_priority'),
   firstSeenAt: text('first_seen_at').notNull(),
   lastSeenAt: text('last_seen_at').notNull(),
   resolvedAt: text('resolved_at'),

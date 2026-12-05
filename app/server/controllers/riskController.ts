@@ -41,6 +41,8 @@ function finding(f: TrackedFinding) {
     technology: f.technology,
     version: f.version,
     fixedIn: f.fixedIn,
+    noFix: f.noFix,
+    vendorPriority: f.vendorPriority,
     sources: f.sources.split(','),
     severity: f.severity,
     cvss: f.cvss,
@@ -160,7 +162,7 @@ export const riskController = {
     });
   },
 
-  /* Findings, riskiest first. Filters: ?assetId=, ?priority=, ?kev=1,
+  /* Findings, riskiest first. Filters: ?assetId=, ?priority=, ?kev=1, ?fix=available|none,
      ?status=active|all|open|in_progress|accepted|false_positive,
      ?assignee=<id>|me|none, ?overdue=1. */
   findings(req: express.Request, res: express.Response) {
@@ -174,6 +176,9 @@ export const riskController = {
     const priority = typeof req.query.priority === 'string' ? req.query.priority : '';
     if ((PRIORITIES as string[]).includes(priority)) list = list.filter((f) => f.priority === priority);
     if (req.query.kev === '1' || req.query.kev === 'true') list = list.filter((f) => f.kev);
+    /* ?fix=available: what an update can fix; ?fix=none: no vendor fix yet. */
+    if (req.query.fix === 'available') list = list.filter((f) => !f.noFix);
+    else if (req.query.fix === 'none') list = list.filter((f) => f.noFix);
     if (req.query.overdue === '1' || req.query.overdue === 'true') list = list.filter((f) => f.sla.state === 'overdue');
     const assignee = typeof req.query.assignee === 'string' ? req.query.assignee : '';
     if (assignee === 'none') list = list.filter((f) => f.assigneeId === null);

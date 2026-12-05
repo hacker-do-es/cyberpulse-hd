@@ -62,11 +62,61 @@ async function cvesOfAdvisory(id: string): Promise<string[]> {
    Debian urgency "unimportant" (e.g. Firefox ESR built against the system
    libvpx, an OpenSSH flaw that needs musl) and Ubuntu priority "negligible".
    Those are dropped. Cached per record; a record that cannot be read keeps
-   its CVE (better a false alarm than a hidden vulnerability). */
+   its CVE (better a false alarm than a hidden vulnerability).
+   The record also says whether the distro has released a fix for each
+   package (a "fixed" event) and how it rates the CVE (Ubuntu priority,
+   Debian urgency): with no fix, updating does not help yet. */
 interface DistroTriage {
   /* "Debian:13|firefox-esr" entries marked unimportant. */
   unimportant: Set<string>;
   negligible: boolean;
+  /* "Ubuntu:24.04:LTS|openssl" → the fixed version (null: none yet) and
+     the per-package rating (Debian urgency). */
+  packages: Map<string, { fix: string | null; prio: string | null }>;
+  /* Ubuntu priority (one per record). */
+  ubuntuPriority: string | null;
+}
+
+/* What OSV and the distro say of one CVE on one package. */
+export interface OsvCveDetail {
+  /* Distro version with the fix; null = no fix released yet. */
+  fix: string | null;
+  /* Vendor rating: negligible | low | medium | high | critical | null. */
+  prio: string | null;
+}
+
+export interface OsvResult {
+  cves: string[];
+  /* Only for CVEs known from a distro record. */
+  detail: Record<string, OsvCveDetail>;
+}
+
+const VENDOR_PRIORITIES = ['negligible', 'low', 'medium', 'high', 'critical'];
+
+function vendorPriority(raw: unknown): string | null {
+  /* Debian writes "low**" for guesses; "not yet assigned" is no rating. */
+  const s = String(raw ?? '').toLowerCase().replace(/\*+$/, '').trim();
+  return VENDOR_PRIORITIES.includes(s) ? s : null;
+}
+
+/* The last "fixed" event of an OSV affected entry, if any. */
+type OsvRange = { events?: Array<{ fixed?: unknown }> };
+
+function fixedVersion(a: { ranges?: unknown } | null | undefined): string | null {
+  let fix: string | null = null;
+  for (const r of (Array.isArray(a?.ranges) ? a.ranges : []) as OsvRange[]) {
+    for (const e of Array.isArray(r?.events) ? r.events : []) {
+      if (typeof e?.fixed === 'string' && e.fixed) fix = e.fixed;
+    }
+  }
+  return fix;
+}
+
+/* Detail of a distro record for one package (null: record unreadable). */
+export function distroDetail(t: DistroTriage | null, ecosystem: string, name: string): OsvCveDetail | null {
+  if (!t) return null;
+  const p = t.packages.get(`${ecosystem}|${name}`);
+  return { fix: p?.fix ?? null, prio: t.ubuntuPriority ?? p?.prio ?? null };
 }
 const distroTriage = new Map<string, DistroTriage>();
 const DISTRO_ID = /^(DEBIAN|UBUNTU)-CVE-/;
@@ -81,14 +131,16 @@ async function triageOf(id: string): Promise<DistroTriage | null> {
     });
     if (!res.ok) return null;
     const json: any = await res.json();
-    const t: DistroTriage = { unimportant: new Set(), negligible: false };
+    const t: DistroTriage = { unimportant: new Set(), negligible: false, packages: new Map(), ubuntuPriority: null };
     for (const a of Array.isArray(json?.affected) ? json.affected : []) {
-      if (String(a?.ecosystem_specific?.urgency ?? '').toLowerCase() === 'unimportant') {
-        t.unimportant.add(`${a?.package?.ecosystem}|${a?.package?.name}`);
-      }
+      const key = `${a?.package?.ecosystem}|${a?.package?.name}`;
+      if (String(a?.ecosystem_specific?.urgency ?? '').toLowerCase() === 'unimportant') t.unimportant.add(key);
+      const prev = t.packages.get(key);
+      t.packages.set(key, { fix: fixedVersion(a) ?? prev?.fix ?? null, prio: vendorPriority(a?.ecosystem_specific?.urgency) ?? prev?.prio ?? null });
     }
-    t.negligible = (Array.isArray(json?.severity) ? json.severity : [])
-      .some((s: any) => s?.type === 'Ubuntu' && String(s?.score ?? '').toLowerCase() === 'negligible');
+    const ubuntu = (Array.isArray(json?.severity) ? json.severity : []).find((s: any) => s?.type === 'Ubuntu');
+    t.ubuntuPriority = vendorPriority(ubuntu?.score);
+    t.negligible = String(ubuntu?.score ?? '').toLowerCase() === 'negligible';
     if (distroTriage.size > 50000) distroTriage.clear();
     distroTriage.set(id, t);
     return t;
@@ -140,9 +192,10 @@ async function post(body: unknown): Promise<any> {
   return res.json();
 }
 
-/* CVE ids affecting each package (same order as the input). */
-export async function osvCvesFor(pkgs: Array<{ ecosystem: string; name: string; version: string }>): Promise<string[][]> {
-  const out: string[][] = [];
+/* CVE ids affecting each package (same order as the input), with what the
+   distro says of each. */
+export async function osvCvesFor(pkgs: Array<{ ecosystem: string; name: string; version: string }>): Promise<OsvResult[]> {
+  const out: OsvResult[] = [];
   for (let i = 0; i < pkgs.length; i += BATCH) {
     const chunk = pkgs.slice(i, i + BATCH);
     let queries = chunk.map((p) => ({ package: { name: p.name, ecosystem: p.ecosystem }, version: p.version }));
@@ -174,11 +227,27 @@ export async function osvCvesFor(pkgs: Array<{ ecosystem: string; name: string; 
        silently dropping it would turn "affected" into "not affected". */
     const resolved = await resolveAdvisories(Array.from(new Set(advisories.flatMap((a) => Array.from(a)))));
     advisories.forEach((set, idx) => set.forEach((id) => (resolved.get(id) ?? []).forEach((c) => acc[idx].add(c))));
+    /* CVEs known from something other than a distro record (GHSA, USN,
+       DSA…): their fix state is not the distro tracker's to tell. */
+    const nonDistro = acc.map((s) => new Set(s));
     const triage = await triageAll(Array.from(new Set(distro.flatMap((d) => Array.from(d)))));
+    const details: Array<Record<string, OsvCveDetail>> = chunk.map(() => ({}));
     distro.forEach((set, idx) => set.forEach((id) => {
-      if (!isDistroNoise(triage.get(id) ?? null, chunk[idx].ecosystem, chunk[idx].name)) acc[idx].add(id.match(CVE_IN_ID)![0]);
+      const t = triage.get(id) ?? null;
+      if (isDistroNoise(t, chunk[idx].ecosystem, chunk[idx].name)) return;
+      const cve = id.match(CVE_IN_ID)![0];
+      acc[idx].add(cve);
+      const d = distroDetail(t, chunk[idx].ecosystem, chunk[idx].name);
+      if (d) details[idx][cve] = d;
     }));
-    out.push(...acc.map((s) => Array.from(s).sort()));
+    out.push(...acc.map((s, idx) => {
+      const cves = Array.from(s).sort();
+      /* A CVE also reported by a non-distro advisory keeps no detail
+         (unknown fix state: treated as fixable). */
+      const detail: Record<string, OsvCveDetail> = {};
+      for (const c of cves) if (details[idx][c] && !nonDistro[idx].has(c)) detail[c] = details[idx][c];
+      return { cves, detail };
+    }));
     queries = [];
   }
   return out;
@@ -191,8 +260,8 @@ export async function refreshOsv(assetId?: number): Promise<number> {
   const links = linksNeedingOsv(cutoff, assetId).filter((l) => osvSupported(l.package));
   if (!links.length) return 0;
   const parsed = links.map((l) => splitPackage(l.package!)!);
-  const cves = await osvCvesFor(parsed);
-  links.forEach((l, i) => saveOsvResult(l.stackItemId, l.assetId, l.package!, cves[i]));
+  const results = await osvCvesFor(parsed);
+  links.forEach((l, i) => saveOsvResult(l.stackItemId, l.assetId, l.package!, results[i].cves, results[i].detail));
   return links.length;
 }
 

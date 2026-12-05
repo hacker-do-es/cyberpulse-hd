@@ -73,10 +73,10 @@ export function linksNeedingOsv(olderThanSql: string, assetId?: number, limit = 
     .all();
 }
 
-export function saveOsvResult(stackItemId: number, assetId: number, pkg: string, cves: string[]): void {
+export function saveOsvResult(stackItemId: number, assetId: number, pkg: string, cves: string[], detail: Record<string, unknown> = {}): void {
   /* Only if the package did not change meanwhile (a newer report). */
   getDb().update(stackItemAssets)
-    .set({ osvCves: JSON.stringify(cves), osvCheckedAt: sql`CURRENT_TIMESTAMP` })
+    .set({ osvCves: JSON.stringify(cves), osvDetail: Object.keys(detail).length ? JSON.stringify(detail) : null, osvCheckedAt: sql`CURRENT_TIMESTAMP` })
     .where(and(eq(stackItemAssets.stackItemId, stackItemId), eq(stackItemAssets.assetId, assetId), eq(stackItemAssets.package, pkg)))
     .run();
 }

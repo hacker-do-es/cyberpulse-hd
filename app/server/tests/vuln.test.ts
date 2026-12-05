@@ -176,3 +176,60 @@ describe('Windows builds', () => {
     expect(v('10.0.22631.7000')).toEqual({ status: 'not_affected' });
   });
 });
+
+describe('distro fix state from OSV', () => {
+  it('tells a CVE the distro has fixed from one it has not, with the vendor rating', async () => {
+    const { osvCvesFor, setOsvTransport } = await import('../services/vuln/osv');
+    const records: Record<string, unknown> = {
+      /* Fixed in a newer Ubuntu build: the update fixes it. */
+      'UBUNTU-CVE-2026-5001': {
+        severity: [{ type: 'Ubuntu', score: 'medium' }],
+        affected: [{ package: { ecosystem: 'Ubuntu:24.04:LTS', name: 'openssl' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed: '3.0.13-0ubuntu3.19' }] }] }],
+      },
+      /* No fix released, rated low by Ubuntu. */
+      'UBUNTU-CVE-2026-5002': {
+        severity: [{ type: 'Ubuntu', score: 'low' }],
+        affected: [{ package: { ecosystem: 'Ubuntu:24.04:LTS', name: 'openssl' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }] }] }],
+      },
+      /* Debian: no fix, urgency from the package entry. */
+      'DEBIAN-CVE-2026-5003': {
+        affected: [{ package: { ecosystem: 'Debian:13', name: 'glibc' }, ecosystem_specific: { urgency: 'high' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }] }] }],
+      },
+      /* An Ubuntu advisory (USN) names the same CVE: an update exists. */
+      'USN-9999-1': { upstream: ['CVE-2026-5004'] },
+      'UBUNTU-CVE-2026-5004': {
+        severity: [{ type: 'Ubuntu', score: 'high' }],
+        affected: [{ package: { ecosystem: 'Ubuntu:24.04:LTS', name: 'openssl' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }] }] }],
+      },
+    };
+    setOsvTransport(async (url: string, init?: RequestInit) => {
+      const m = url.match(/\/v1\/vulns\/(.+)$/);
+      if (m) {
+        const r = records[decodeURIComponent(m[1])];
+        return r ? new Response(JSON.stringify(r), { status: 200 }) : new Response('{}', { status: 404 });
+      }
+      const body = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({
+        results: body.queries.map((q: any) => ({
+          vulns: q.package.name === 'openssl'
+            ? [{ id: 'UBUNTU-CVE-2026-5001' }, { id: 'UBUNTU-CVE-2026-5002' }, { id: 'UBUNTU-CVE-2026-5004' }, { id: 'USN-9999-1' }]
+            : [{ id: 'DEBIAN-CVE-2026-5003' }],
+        })),
+      }), { status: 200 });
+    });
+    try {
+      const [ssl, libc] = await osvCvesFor([
+        { ecosystem: 'Ubuntu:24.04:LTS', name: 'openssl', version: '3.0.13-0ubuntu3.18' },
+        { ecosystem: 'Debian:13', name: 'glibc', version: '2.41-12' },
+      ]);
+      expect(ssl.cves).toEqual(['CVE-2026-5001', 'CVE-2026-5002', 'CVE-2026-5004']);
+      expect(ssl.detail).toEqual({
+        'CVE-2026-5001': { fix: '3.0.13-0ubuntu3.19', prio: 'medium' },
+        'CVE-2026-5002': { fix: null, prio: 'low' },
+      });
+      expect(libc).toEqual({ cves: ['CVE-2026-5003'], detail: { 'CVE-2026-5003': { fix: null, prio: 'high' } } });
+    } finally {
+      setOsvTransport(null);
+    }
+  });
+});

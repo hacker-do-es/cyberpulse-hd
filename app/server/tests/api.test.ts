@@ -2298,6 +2298,69 @@ describe('findings follow hand edits', () => {
   });
 });
 
+describe('findings without a vendor fix', () => {
+  const root = new Client();
+  const admin = new Client();
+
+  it('marks them, ranks low-rated ones last, takes the distro fix as the update, and filters', async () => {
+    const { setCveTransport } = await import('../services/vuln/cveSync');
+    const { refreshFindings } = await import('../services/vuln/findings');
+    const { getSqlite } = await import('../db/client');
+    setCveTransport(async () => new Response('{}', { status: 404 }), 0);
+    try {
+      await root.login('root', PW);
+      expect((await root.req('POST', '/api/admin/tenants', { name: 'Nofixco', language: 'en', admin: { username: 'nofa', password: PW } })).status).toBe(201);
+      await admin.login('nofa', PW);
+      const tenantId = (await admin.req('GET', '/api/auth/me')).body.activeTenant.id;
+      const row = (await admin.req('POST', '/api/tech-stack', { technology: 'openssl' })).body.item;
+      const srv = (await admin.req('POST', '/api/assets', { name: 'SRV-NOFIX', criticality: 'high', stackItemIds: [row.id] })).body.item;
+      const db = getSqlite();
+      const rec = db.prepare(`INSERT OR REPLACE INTO cve_records (cve_id, status, data, fetched_at) VALUES (?, 'ok', ?, datetime('now'))`);
+      for (const id of ['CVE-2026-6001', 'CVE-2026-6002', 'CVE-2026-6003', 'CVE-2026-6004']) {
+        rec.run(id, JSON.stringify({ cveOrg: { products: [], cvss: 9.8, published: null }, nvd: null }));
+      }
+      db.prepare(`UPDATE stack_item_assets SET package = 'Ubuntu:24.04:LTS|openssl|3.0.13-0ubuntu3.18', version = '3.0.13', osv_cves = ?, osv_detail = ?, osv_checked_at = CURRENT_TIMESTAMP WHERE asset_id = ?`).run(
+        '["CVE-2026-6001","CVE-2026-6002","CVE-2026-6003","CVE-2026-6004"]',
+        JSON.stringify({
+          'CVE-2026-6001': { fix: '3.0.13-0ubuntu3.19', prio: 'medium' },
+          'CVE-2026-6002': { fix: null, prio: 'low' },
+          'CVE-2026-6003': { fix: null, prio: 'high' },
+          /* CVE-2026-6004: no detail (non-distro advisory): fixable. */
+        }),
+        srv.id,
+      );
+      /* Exploited in the wild: never pushed down. */
+      db.prepare(`INSERT OR REPLACE INTO cve_intel (cve_id, kev, kev_added, updated_at) VALUES ('CVE-2026-6005', 1, '2026-12-01', datetime('now'))`).run();
+      await refreshFindings(tenantId);
+
+      const all = (await admin.req('GET', '/api/risk/findings')).body.findings;
+      const by = Object.fromEntries(all.map((f: any) => [f.vulnId, f]));
+      expect(by['CVE-2026-6001']).toMatchObject({ noFix: false, fixedIn: '3.0.13-0ubuntu3.19', vendorPriority: 'medium', priority: 'medium' });
+      expect(by['CVE-2026-6002']).toMatchObject({ noFix: true, fixedIn: null, vendorPriority: 'low', priority: 'low' });
+      expect(by['CVE-2026-6003']).toMatchObject({ noFix: true, vendorPriority: 'high', priority: 'medium' });
+      expect(by['CVE-2026-6004']).toMatchObject({ noFix: false, vendorPriority: null, priority: 'medium' });
+      /* The low-rated one without a fix comes last. */
+      expect(all[all.length - 1].vulnId).toBe('CVE-2026-6002');
+
+      const none = (await admin.req('GET', '/api/risk/findings?fix=none')).body.findings.map((f: any) => f.vulnId).sort();
+      expect(none).toEqual(['CVE-2026-6002', 'CVE-2026-6003']);
+      const avail = (await admin.req('GET', '/api/risk/findings?fix=available')).body.findings.map((f: any) => f.vulnId).sort();
+      expect(avail).toEqual(['CVE-2026-6001', 'CVE-2026-6004']);
+
+      /* KEV beats the vendor's low rating. */
+      db.prepare(`UPDATE stack_item_assets SET osv_cves = ?, osv_detail = ? WHERE asset_id = ?`).run(
+        '["CVE-2026-6005"]', JSON.stringify({ 'CVE-2026-6005': { fix: null, prio: 'low' } }), srv.id,
+      );
+      await refreshFindings(tenantId);
+      const kev = (await admin.req('GET', '/api/risk/findings')).body.findings;
+      expect(kev).toHaveLength(1);
+      expect(kev[0]).toMatchObject({ vulnId: 'CVE-2026-6005', noFix: true, kev: true, priority: 'critical' });
+    } finally {
+      setCveTransport(null);
+    }
+  });
+});
+
 describe('remediation workflow and SLA', () => {
   const root = new Client();
   const admin = new Client();

@@ -38,6 +38,9 @@ export interface FindingDraft {
   severity: string | null;
   cvss: number | null;
   url: string | null;
+  /* No vendor fix yet (updating does not help), and the vendor's rating. */
+  noFix: boolean;
+  vendorPriority: string | null;
 }
 
 export type OpenFinding = AssetFindingRow & {
@@ -73,6 +76,7 @@ export const findingRepository = {
     return getDb().select({
       assetId: stackItemAssets.assetId, technology: techStack.technology, stackVersion: techStack.version,
       version: stackItemAssets.version, package: stackItemAssets.package, osvCves: stackItemAssets.osvCves, osvCheckedAt: stackItemAssets.osvCheckedAt,
+      osvDetail: stackItemAssets.osvDetail,
     })
       .from(stackItemAssets)
       .innerJoin(techStack, eq(techStack.id, stackItemAssets.stackItemId))

@@ -667,7 +667,7 @@ export interface AssetRiskRow {
   findings: number;
   kev: number;
   byPriority: Record<RiskPriority, number>;
-  top: { vulnId: string; technology: string | null; version: string | null; fixedIn: string | null; kev: boolean; epss: number | null; cvss: number | null; score: number } | null;
+  top: { vulnId: string; technology: string | null; version: string | null; fixedIn: string | null; noFix: boolean; kev: boolean; epss: number | null; cvss: number | null; score: number } | null;
   overdue: number;
 }
 
@@ -710,6 +710,9 @@ export interface RiskFinding {
   technology: string | null;
   version: string | null;
   fixedIn: string | null;
+  /* The vendor (Ubuntu/Debian) has not released a fix yet; its rating. */
+  noFix: boolean;
+  vendorPriority: string | null;
   sources: string[];
   severity: string | null;
   cvss: number | null;
@@ -756,7 +759,7 @@ export interface Assignee { id: number; username: string; displayName: string | 
 
 export const riskApi = {
   overview: () => call<RiskOverview>('GET', '/api/risk'),
-  findings: (q: { assetId?: number; priority?: RiskPriority; kev?: boolean; status?: FindingStatusFilter; assignee?: string; overdue?: boolean } = {}) => {
+  findings: (q: { assetId?: number; priority?: RiskPriority; kev?: boolean; status?: FindingStatusFilter; assignee?: string; overdue?: boolean; fix?: 'available' | 'none' } = {}) => {
     const p = new URLSearchParams();
     if (q.assetId) p.set('assetId', String(q.assetId));
     if (q.priority) p.set('priority', q.priority);
@@ -764,6 +767,7 @@ export const riskApi = {
     if (q.status && q.status !== 'active') p.set('status', q.status);
     if (q.assignee) p.set('assignee', q.assignee);
     if (q.overdue) p.set('overdue', '1');
+    if (q.fix) p.set('fix', q.fix);
     const qs = p.toString();
     return call<{ total: number; findings: RiskFinding[] }>('GET', `/api/risk/findings${qs ? `?${qs}` : ''}`);
   },

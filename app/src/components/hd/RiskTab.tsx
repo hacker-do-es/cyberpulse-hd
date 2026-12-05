@@ -125,6 +125,19 @@ function ScoreBar({ score, priority }: { score: number; priority: RiskPriority }
   );
 }
 
+/* No vendor fix: updating does not help yet (mitigate or accept). */
+function NoFixNote({ f }: { f: Pick<RiskFinding, 'vendorPriority'> }) {
+  return (
+    <div className="mt-0.5 text-[11px] text-medium" title={tr('The vendor has not released a fix yet: updating does not help. Mitigate it or accept the risk until the patch arrives (the finding closes on its own after the update).')}>
+      {tr('No vendor fix yet')}{f.vendorPriority ? ` · ${tr('vendor rates it {p}', { p: vendorPriorityLabel(f.vendorPriority) })}` : ''}
+    </div>
+  );
+}
+
+function vendorPriorityLabel(p: string): string {
+  return (p === 'negligible' ? tr('Negligible') : ['critical', 'high', 'medium', 'low'].includes(p) ? priorityLabel(p as RiskPriority) : p).toLowerCase();
+}
+
 function KevBadge({ f }: { f: Pick<RiskFinding, 'kev' | 'kevDue' | 'kevRansomware'> }) {
   if (!f.kev) return null;
   const title = [tr('In CISA\'s catalog of actively exploited vulnerabilities'), f.kevDue ? tr('CISA due date: {date}', { date: f.kevDue }) : ''].filter(Boolean).join(' · ');
@@ -223,6 +236,7 @@ function FindingsTable({ findings, showAsset, owners, canEdit, selected, onSelec
                 <td className="px-3 py-2 text-text-secondary">
                   <span className="font-jetbrains">{f.technology ?? '—'}{f.version ? ` ${f.version}` : ''}</span>
                   {f.fixedIn && <div className="text-[11px] text-low">→ {tr('update to {version}', { version: f.fixedIn })}</div>}
+                  {f.noFix && <NoFixNote f={f} />}
                 </td>
                 <td className="px-3 py-2 font-jetbrains text-xs text-text-secondary" title={f.epssPercentile !== null ? tr('Percentile {p}', { p: pct(f.epssPercentile) }) : ''}>{pct(f.epss)}</td>
                 <td className="px-3 py-2 font-jetbrains text-xs text-text-secondary">{f.cvss !== null ? f.cvss.toFixed(1) : '—'}</td>
@@ -525,11 +539,12 @@ export default function RiskTab() {
   const [statusFilter, setStatusFilter] = useState<FindingStatusFilter>('active');
   const [assigneeFilter, setAssigneeFilter] = useState('');
   const [overdueOnly, setOverdueOnly] = useState(false);
+  const [fixFilter, setFixFilter] = useState<'' | 'available' | 'none'>('');
   const [q, setQ] = useState('');
   const [findings, setFindings] = useState<{ total: number; list: RiskFinding[] } | null>(null);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   /* The selection belongs to one list: changing a filter starts empty. */
-  const listKey = JSON.stringify([view, priority, kevOnly, statusFilter, assigneeFilter, overdueOnly]);
+  const listKey = JSON.stringify([view, priority, kevOnly, statusFilter, assigneeFilter, overdueOnly, fixFilter]);
   const [selection, setSelection] = useState<{ key: string; ids: Set<number> }>({ key: '', ids: new Set() });
   const selected = useMemo(() => (selection.key === listKey ? selection.ids : new Set<number>()), [selection, listKey]);
   const setSelected = (ids: Set<number>) => setSelection({ key: listKey, ids });
@@ -565,11 +580,11 @@ export default function RiskTab() {
     if (view !== 'findings') return;
     let alive = true;
     setFindings(null);
-    riskApi.findings({ priority: priority || undefined, kev: kevOnly, status: statusFilter, assignee: assigneeFilter || undefined, overdue: overdueOnly })
+    riskApi.findings({ priority: priority || undefined, kev: kevOnly, status: statusFilter, assignee: assigneeFilter || undefined, overdue: overdueOnly, fix: fixFilter || undefined })
       .then((r) => { if (alive) setFindings({ total: r.total, list: r.findings }); })
       .catch(notifyError);
     return () => { alive = false; };
-  }, [view, priority, kevOnly, statusFilter, assigneeFilter, overdueOnly, data]);
+  }, [view, priority, kevOnly, statusFilter, assigneeFilter, overdueOnly, fixFilter, data]);
 
   const select = (ids: number[], on: boolean) => {
     const n = new Set(selected);
@@ -685,6 +700,11 @@ export default function RiskTab() {
           </button>
           {view === 'findings' && (
             <>
+              <select className={filterSelectCls} value={fixFilter} onChange={(e) => setFixFilter(e.target.value as '' | 'available' | 'none')} aria-label={tr('Fix')}>
+                <option value="">{tr('Any fix state')}</option>
+                <option value="available">{tr('Fixed by updating')}</option>
+                <option value="none">{tr('No vendor fix yet')}</option>
+              </select>
               <select className={filterSelectCls} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as FindingStatusFilter)} aria-label={tr('Status')}>
                 {STATUS_FILTERS.map((f) => <option key={f} value={f}>{statusFilterLabel(f)}</option>)}
               </select>
@@ -759,6 +779,7 @@ export default function RiskTab() {
                               <div className="font-jetbrains text-text-tertiary">
                                 {a.top.technology ?? ''}{a.top.version ? ` ${a.top.version}` : ''}
                                 {a.top.fixedIn && <span className="text-low"> → {a.top.fixedIn}</span>}
+                                {a.top.noFix && <span className="text-medium"> · {tr('No vendor fix yet')}</span>}
                               </div>
                             </>
                           )}

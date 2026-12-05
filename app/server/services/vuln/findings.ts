@@ -31,6 +31,24 @@ export function vulnUrl(vulnId: string): string {
     : `https://github.com/advisories/${encodeURIComponent(vulnId)}`;
 }
 
+/* osv_detail: CVE → { fix, prio } from the distro tracker. */
+function parseDetail(json: string | null): Record<string, { fix?: unknown; prio?: unknown }> {
+  try {
+    const v = JSON.parse(json ?? '{}');
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+const VENDOR_ORDER = ['critical', 'high', 'medium', 'low', 'negligible'];
+
+function worseVendor(a: string | null, b: string | null): string | null {
+  if (!a) return b;
+  if (!b) return a;
+  return VENDOR_ORDER.indexOf(a) <= VENDOR_ORDER.indexOf(b) ? a : b;
+}
+
 function parseCves(json: string | null): string[] {
   try {
     const v = JSON.parse(json ?? '[]');
@@ -67,13 +85,16 @@ export async function collectFindings(tenantId: number): Promise<Collected> {
   const byKey = new Map<string, FindingDraft & { techs: Set<string> }>();
   const unsettled = new Set<number>();
 
-  const add = (d: Omit<FindingDraft, 'sources' | 'technology' | 'cvss'> & { source: string; technology: string | null }) => {
+  type Add = Omit<FindingDraft, 'sources' | 'technology' | 'cvss' | 'noFix' | 'vendorPriority'>
+    & { source: string; technology: string | null; noFix?: boolean; vendorPriority?: string | null };
+  const add = (d: Add) => {
     const key = `${d.assetId}|${d.vulnId}`;
     const prev = byKey.get(key);
     if (!prev) {
       byKey.set(key, {
         assetId: d.assetId, vulnId: d.vulnId, cveId: d.cveId, technology: null, version: d.version,
         sources: d.source, fixedIn: d.fixedIn, severity: d.severity, cvss: null, url: d.url,
+        noFix: !!d.noFix, vendorPriority: d.vendorPriority ?? null,
         techs: new Set(d.technology ? [d.technology] : []),
       });
       return;
@@ -82,6 +103,8 @@ export async function collectFindings(tenantId: number): Promise<Collected> {
     if (d.technology) prev.techs.add(d.technology);
     prev.version ??= d.version;
     prev.fixedIn ??= d.fixedIn;
+    prev.noFix ||= !!d.noFix;
+    prev.vendorPriority = worseVendor(prev.vendorPriority, d.vendorPriority ?? null);
     prev.severity = worseSeverity(prev.severity, d.severity);
     /* The Dependabot alert page beats a generic NVD link. */
     if (d.source === 'dependabot' && d.url) prev.url = d.url;
@@ -93,8 +116,17 @@ export async function collectFindings(tenantId: number): Promise<Collected> {
       continue;
     }
     const name = packageName(l.package) ?? l.technology;
+    const detail = parseDetail(l.osvDetail);
     for (const cve of parseCves(l.osvCves)) {
-      add({ assetId: l.assetId, vulnId: cve, cveId: cve, technology: name, version: l.version || l.stackVersion || null, source: 'osv', fixedIn: null, severity: null, url: null });
+      /* The distro tracker tells whether a fixed build exists (then the
+         update fixes it) or not yet (updating does not help). */
+      const dt = detail[cve];
+      const fix = typeof dt?.fix === 'string' && dt.fix ? dt.fix.slice(0, 100) : null;
+      const prio = typeof dt?.prio === 'string' && VENDOR_ORDER.includes(dt.prio) ? dt.prio : null;
+      add({
+        assetId: l.assetId, vulnId: cve, cveId: cve, technology: name, version: l.version || l.stackVersion || null, source: 'osv',
+        fixedIn: fix, severity: null, url: null, noFix: !!dt && !fix, vendorPriority: prio,
+      });
     }
   }
 
@@ -147,6 +179,8 @@ export async function collectFindings(tenantId: number): Promise<Collected> {
     const { techs, ...rest } = d;
     drafts.push({
       ...rest,
+      /* Any source that knows a fixed version wins over "no fix". */
+      noFix: rest.noFix && !rest.fixedIn,
       technology: Array.from(techs).slice(0, 5).join(', ').slice(0, 200) || null,
       cvss,
       severity: rest.severity ?? severityFromCvss(cvss),
@@ -212,8 +246,15 @@ export function rank(f: OpenFinding): RankedFinding {
     epss,
     epssPercentile: intel?.epssPercentile ?? null,
     score,
-    priority: priorityOf(score, kev, f.asset.criticality),
+    priority: vendorCapped(f, kev) ? 'low' : priorityOf(score, kev, f.asset.criticality),
   };
+}
+
+/* No fix from the vendor, who rates it low or negligible, and nobody is
+   exploiting it (not in KEV): it waits at the bottom of the list instead
+   of crowding out what an update can fix today. */
+export function vendorCapped(f: Pick<OpenFinding, 'noFix' | 'vendorPriority'>, kev: boolean): boolean {
+  return !!f.noFix && !kev && (f.vendorPriority === 'low' || f.vendorPriority === 'negligible');
 }
 
 /* Most urgent first: priority, then score, KEV, EPSS, CVSS. */
@@ -237,7 +278,7 @@ export interface AssetRisk {
   findings: number;
   kev: number;
   byPriority: Record<Priority, number>;
-  top: Pick<RankedFinding, 'vulnId' | 'technology' | 'version' | 'fixedIn' | 'kev' | 'epss' | 'cvss' | 'score'> | null;
+  top: Pick<RankedFinding, 'vulnId' | 'technology' | 'version' | 'fixedIn' | 'noFix' | 'kev' | 'epss' | 'cvss' | 'score'> | null;
 }
 
 /* One row per asset with open findings, riskiest first. */
@@ -254,7 +295,7 @@ export function assetRisks(ranked: RankedFinding[]): AssetRisk[] {
     r.byPriority[f.priority]++;
     /* `ranked` is sorted: the first finding seen is the asset's worst. */
     if (!r.top) {
-      r.top = { vulnId: f.vulnId, technology: f.technology, version: f.version, fixedIn: f.fixedIn, kev: f.kev, epss: f.epss, cvss: f.cvss, score: f.score };
+      r.top = { vulnId: f.vulnId, technology: f.technology, version: f.version, fixedIn: f.fixedIn, noFix: f.noFix, kev: f.kev, epss: f.epss, cvss: f.cvss, score: f.score };
       r.score = f.score;
       r.priority = f.priority;
     }
