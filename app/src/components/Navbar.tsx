@@ -1,9 +1,9 @@
-import { Newspaper, FileText, History, Server, Radio, Settings, Building2, ScrollText, Layers, HardDrive, Bot, Github, Gauge } from 'lucide-react';
+import { Newspaper, FileText, History, Server, Radio, Settings, Building2, ScrollText, Layers, HardDrive, Bot, Github, Gauge, Globe } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { Permission } from '@/services/hdApi';
 import { tr } from '@/lib/i18n';
 
-export type TabId = 'news' | 'my-stack' | 'risk' | 'technologies' | 'assets' | 'agents' | 'github' | 'generate' | 'history' | 'channels' | 'settings' | 'admin' | 'logs';
+export type TabId = 'news' | 'my-stack' | 'risk' | 'technologies' | 'assets' | 'external' | 'agents' | 'github' | 'generate' | 'history' | 'channels' | 'settings' | 'admin' | 'logs';
 
 interface TabConfig {
   id: TabId;
@@ -19,6 +19,7 @@ const tabs: TabConfig[] = [
   { id: 'risk', label: 'Risk', icon: <Gauge size={16} /> },
   { id: 'technologies', label: 'Technologies', icon: <Layers size={16} /> },
   { id: 'assets', label: 'Assets', icon: <HardDrive size={16} /> },
+  { id: 'external', label: 'External surface', icon: <Globe size={16} /> },
   { id: 'agents', label: 'Agents', icon: <Bot size={16} /> },
   { id: 'github', label: 'GitHub', icon: <Github size={16} /> },
   { id: 'generate', label: 'Generate Post', icon: <FileText size={16} />, needs: ['content.generate'] },

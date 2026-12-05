@@ -13,6 +13,8 @@ import { syncAllGithub } from '../useCases/syncGithub';
 import { runFindingsJob, runIntelJob } from '../useCases/runRiskJobs';
 import { sendDueMonthlyReports } from '../useCases/sendMonthlyReports';
 import { runEolJob } from '../services/vuln/eol';
+import { runExternalJob } from '../services/external/surface';
+import { refreshFindings } from '../services/vuln/findings';
 
 /* ------------------------------------------------------------------ */
 /*  Scrape                                                             */
@@ -135,6 +137,15 @@ export function startJobs(): void {
   const eolJob = () => runEolJob().catch((err) => console.error('[EOL] job failed:', err));
   setTimeout(() => void eolJob(), 120_000).unref();
   cron.schedule('20 6 * * *', eolJob);
+
+  /* External attack surface of verified domains once a day (crt.sh, DNS,
+     one TLS handshake and two GETs per host), then the findings of the
+     companies checked. */
+  cron.schedule('40 5 * * *', () => {
+    runExternalJob()
+      .then(async (ids) => { for (const id of ids) await refreshFindings(id); })
+      .catch((err) => console.error('[EXT] job failed:', err));
+  });
 
   /* Monthly risk report: due from 08:00 on the 1st in each company's time
      zone; checked hourly so a restart on the 1st only delays it. */

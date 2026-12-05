@@ -8,6 +8,7 @@ import {
 } from '../controllers/newsController';
 import { stackController } from '../controllers/stackController';
 import { assetController } from '../controllers/assetController';
+import { externalController } from '../controllers/externalController';
 import { inventoryController } from '../controllers/inventoryController';
 import { githubController } from '../controllers/githubController';
 import { riskController } from '../controllers/riskController';
@@ -84,6 +85,12 @@ export function apiRouter(appVersion: string): express.Router {
   api.get('/assets', ...tenantCan('inventory.read'), handle(assetController.list));
   api.get('/assets/export.csv', ...tenantCan('inventory.read'), handle(assetController.exportCsv));
   api.get('/assets/template.csv', handle(assetController.template));
+  /* External attack surface (verified domains). */
+  api.get('/external', ...tenantCan('inventory.read'), handle(externalController.list));
+  api.post('/external/domains', ...tenantCan('inventory.write'), writeLimiter, handle(externalController.add));
+  api.post('/external/domains/:id/verify', ...tenantCan('inventory.write'), sendLimiter, handle(externalController.verify));
+  api.post('/external/domains/:id/check', ...tenantCan('inventory.write'), sendLimiter, handle(externalController.check));
+  api.delete('/external/domains/:id', ...tenantCan('inventory.write'), writeLimiter, handle(externalController.remove));
   api.get('/assets/sbom', ...tenantCan('inventory.read'), sendLimiter, handle((req, res) => assetController.companySbom(req, res, appVersion)));
   api.get('/assets/:id/sbom', ...tenantCan('inventory.read'), sendLimiter, handle((req, res) => assetController.sbom(req, res, appVersion)));
   api.post('/assets/import', ...tenantCan('inventory.write'), writeLimiter,

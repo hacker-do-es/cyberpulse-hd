@@ -214,6 +214,29 @@ function candidates(tenantId: number): Candidate[] {
   return out;
 }
 
+/* One technology seen from outside (a "Server: nginx/1.18.0" banner): its
+   end of life, when known and past. */
+export function eolOfTechnology(technology: string, version: string, now = new Date()): Omit<EolHit, 'assetId'> | null {
+  const product = TECH_PRODUCTS[technology.trim().toLowerCase()];
+  if (!product) return null;
+  const all = cachedCycles([product]).get(product);
+  if (!all) return null;
+  const today = now.toISOString().slice(0, 10);
+  const cyc = cycleOf(version, all);
+  if (!cyc || !isEol(cyc, today)) return null;
+  const target = upgradeTarget(all, today);
+  return {
+    vulnId: `EOL-${product}-${cyc.cycle}`,
+    product,
+    technology: LABEL[product] ?? product,
+    version,
+    cycle: cyc.cycle,
+    eolDate: typeof cyc.eol === 'string' ? cyc.eol : null,
+    fixedIn: target ? target.latest ?? target.cycle : null,
+    url: `https://endoflife.date/${product}`,
+  };
+}
+
 /* The company's software past its end of life, from the cached cycles. */
 export function eolFindings(tenantId: number, now = new Date()): EolHit[] {
   const today = now.toISOString().slice(0, 10);

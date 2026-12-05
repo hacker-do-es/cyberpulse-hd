@@ -2436,3 +2436,123 @@ describe('SBOM and end of life', () => {
     }
   });
 });
+
+describe('external attack surface', () => {
+  const root = new Client();
+  const admin = new Client();
+  const member = new Client();
+  const other = new Client();
+
+  it('checks only verified domains, never private addresses, and raises findings', async () => {
+    const { setSurfaceNet, checkDomain } = await import('../services/external/surface');
+    const { setCveTransport } = await import('../services/vuln/cveSync');
+    const { refreshFindings } = await import('../services/vuln/findings');
+    setCveTransport(async () => new Response('{}', { status: 404 }), 0);
+
+    await root.login('root', PW);
+    expect((await root.req('POST', '/api/admin/tenants', { name: 'Extco', language: 'en', admin: { username: 'exta', password: PW } })).status).toBe(201);
+    expect((await root.req('POST', '/api/admin/tenants', { name: 'Othco', language: 'en', admin: { username: 'otha', password: PW } })).status).toBe(201);
+    await admin.login('exta', PW);
+    await other.login('otha', PW);
+    expect((await admin.req('POST', '/api/users', { username: 'extm', password: PW, role: 'member' })).status).toBe(201);
+    await member.login('extm', PW);
+    const tenantId = (await admin.req('GET', '/api/auth/me')).body.activeTenant.id;
+    /* A host CT does not show (wildcard certificate), known from an asset. */
+    expect((await admin.req('POST', '/api/assets', { name: 'API', criticality: 'high', hostname: 'api.extco.test' })).status).toBe(201);
+
+    let txt: Record<string, string[]> = {};
+    const contacted: string[] = [];
+    setSurfaceNet({
+      txt: async (name) => txt[name] ?? [],
+      caa: async () => false,
+      ctNames: async () => ['shop.extco.test\nintra.extco.test', '*.extco.test', 'old.extco.test', 'dev.extco.test'],
+      resolve: async (h) => {
+        const map: Record<string, { ips: string[]; cname: string | null; missing: boolean }> = {
+          'extco.test': { ips: ['93.184.215.1'], cname: null, missing: false },
+          'www.extco.test': { ips: ['93.184.215.1'], cname: null, missing: false },
+          'shop.extco.test': { ips: ['93.184.215.2'], cname: null, missing: false },
+          'dev.extco.test': { ips: ['93.184.215.3'], cname: null, missing: false },
+          'intra.extco.test': { ips: ['10.1.2.3'], cname: null, missing: false },
+          'old.extco.test': { ips: [], cname: 'extco-old.herokuapp.com', missing: true },
+        };
+        return map[h] ?? { ips: [], cname: null, missing: true };
+      },
+      tls: async (h, ip) => {
+        contacted.push(ip);
+        return h === 'shop.extco.test'
+          ? { ok: true, authorized: true, validTo: new Date(Date.now() - 86_400_000).toISOString(), issuer: 'R11' }
+          : { ok: true, authorized: true, validTo: new Date(Date.now() + 90 * 86_400_000).toISOString(), issuer: 'R11' };
+      },
+      get: async (scheme, h, ip) => {
+        contacted.push(ip);
+        if (scheme === 'http') return { ok: true, status: 301, location: `https://${h}/`, headers: {} as Record<string, string> };
+        return { ok: true, status: 200, headers: { 'strict-transport-security': 'max-age=1', 'content-security-policy': "frame-ancestors 'none'", 'x-content-type-options': 'nosniff', server: h === 'www.extco.test' ? 'nginx/1.27.0' : 'cloudflare' } };
+      },
+    });
+    try {
+      /* Adding: admins only, a real domain name, once. */
+      expect((await member.req('POST', '/api/external/domains', { domain: 'extco.test' })).status).toBe(403);
+      expect((await admin.req('POST', '/api/external/domains', { domain: 'not a domain' })).status).toBe(400);
+      const add = await admin.req('POST', '/api/external/domains', { domain: 'https://ExtCo.test/' });
+      expect(add.status).toBe(201);
+      const d = add.body.item;
+      expect(d).toMatchObject({ domain: 'extco.test', verified: false });
+      expect(d.record).toMatch(/^cyberpulse-verify=[0-9a-f]{32}$/);
+      expect((await admin.req('POST', '/api/external/domains', { domain: 'extco.test' })).status).toBe(409);
+      expect((await other.req('POST', `/api/external/domains/${d.id}/verify`)).status).toBe(404);
+
+      /* Not verified: nothing is checked, not even by the daily job. */
+      expect((await admin.req('POST', `/api/external/domains/${d.id}/check`)).status).toBe(400);
+      expect((await checkDomain(d.id)).status).toBe('skipped');
+      expect((await admin.req('POST', `/api/external/domains/${d.id}/verify`)).body.result).toBe('missing');
+
+      /* The TXT record (here on _cyberpulse.) verifies it and creates the asset. */
+      txt = { '_cyberpulse.extco.test': [d.record] };
+      expect((await admin.req('POST', `/api/external/domains/${d.id}/verify`)).body.result).toBe('verified');
+      for (let i = 0; i < 50 && (await admin.req('GET', '/api/external')).body.domains[0].checking; i++) await new Promise((r) => setTimeout(r, 20));
+      expect((await checkDomain(d.id)).status).toBe('done');
+
+      const list = (await member.req('GET', '/api/external')).body;
+      const dom = list.domains[0];
+      expect(dom).toMatchObject({ verified: true, hosts: 7, live: 4 });
+      expect(dom.issues.map((i: any) => i.kind)).toEqual(['spf-missing', 'dmarc-missing', 'caa-missing']);
+      const byHost = Object.fromEntries(list.hosts.map((h: any) => [h.host, h]));
+      expect(byHost['intra.extco.test']).toMatchObject({ private: true, live: false, issues: [] });
+      expect(contacted.every((ip) => ip.startsWith('93.184.215.'))).toBe(true);
+      expect(byHost['old.extco.test'].issues.map((i: any) => i.kind)).toEqual(['takeover']);
+      expect(byHost['shop.extco.test'].issues.map((i: any) => i.kind)).toEqual(['tls-expired']);
+      expect(byHost['www.extco.test'].issues.map((i: any) => i.kind)).toEqual(['banner']);
+      expect(byHost['dev.extco.test'].issues.map((i: any) => i.kind)).toEqual(['nonprod']);
+      expect((await other.req('GET', '/api/external')).body.domains).toEqual([]);
+
+      /* Findings on the domain's asset, in Risk. */
+      await refreshFindings(tenantId);
+      const asset = (await admin.req('GET', '/api/assets')).body.assets.find((a: any) => a.name === 'extco.test');
+      expect(asset).toMatchObject({ type: 'dns', criticality: 'high' });
+      const risk = (await admin.req('GET', '/api/risk/findings')).body.findings.filter((f: any) => f.sources.includes('external'));
+      expect(risk.map((f: any) => f.vulnId).sort()).toEqual([
+        'EXT-BANNER@www.extco.test', 'EXT-CAA-MISSING@extco.test', 'EXT-DMARC-MISSING@extco.test', 'EXT-NONPROD@dev.extco.test',
+        'EXT-SPF-MISSING@extco.test', 'EXT-TAKEOVER@old.extco.test', 'EXT-TLS-EXPIRED@shop.extco.test',
+      ]);
+      expect(risk.find((f: any) => f.vulnId === 'EXT-TAKEOVER@old.extco.test')).toMatchObject({ severity: 'critical', assetId: asset.id });
+
+      /* A manual check right after another is refused. */
+      expect((await admin.req('POST', `/api/external/domains/${d.id}/check`)).status).toBe(429);
+
+      /* Removing the TXT record withdraws consent: checks stop. */
+      txt = {};
+      expect((await checkDomain(d.id)).status).toBe('unverified');
+      expect((await admin.req('GET', '/api/external')).body.domains[0]).toMatchObject({ verified: false });
+      await refreshFindings(tenantId);
+      expect((await admin.req('GET', '/api/risk/findings')).body.findings.filter((f: any) => f.sources.includes('external'))).toEqual([]);
+
+      /* Deleting: members cannot, admins can. */
+      expect((await member.req('DELETE', `/api/external/domains/${d.id}`)).status).toBe(403);
+      expect((await admin.req('DELETE', `/api/external/domains/${d.id}`)).status).toBe(200);
+      expect((await admin.req('GET', '/api/external')).body).toEqual({ domains: [], hosts: [] });
+    } finally {
+      setSurfaceNet(null);
+      setCveTransport(null);
+    }
+  });
+});

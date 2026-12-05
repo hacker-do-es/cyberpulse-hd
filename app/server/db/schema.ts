@@ -493,6 +493,48 @@ export const eolProducts = sqliteTable('eol_products', {
 
 export type EolProductRow = typeof eolProducts.$inferSelect;
 
+/* External attack surface (services/external): the company's internet
+   domains. Nothing is checked until the domain is verified: a TXT record
+   "cyberpulse-verify=<token>" on it proves the company controls it (and
+   authorises the checks). Each verified domain gets an asset (type dns)
+   that its findings hang from. */
+export const extDomains = sqliteTable('ext_domains', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: integer('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  domain: text('domain').notNull(),
+  token: text('token').notNull(),
+  verifiedAt: text('verified_at'),
+  assetId: integer('asset_id').references((): AnySQLiteColumn => assets.id, { onDelete: 'set null' }),
+  lastCheckAt: text('last_check_at'),
+  lastError: text('last_error'),
+  /* Domain-level mail and CA records as last seen (JSON), see dnsPosture. */
+  dns: text('dns'),
+  createdAt: text('created_at').default(now),
+}, (t) => [
+  uniqueIndex('idx_ext_domains_tenant_domain').on(t.tenantId, t.domain),
+]);
+
+export type ExtDomainRow = typeof extDomains.$inferSelect;
+
+/* A host under a verified domain (from certificate transparency, plus the
+   domain itself and www) and what the last check saw (JSON in `state`). */
+export const extHosts = sqliteTable('ext_hosts', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: integer('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  domainId: integer('domain_id').notNull().references(() => extDomains.id, { onDelete: 'cascade' }),
+  host: text('host').notNull(),
+  live: integer('live', { mode: 'boolean' }).notNull().default(false),
+  state: text('state'),
+  firstSeenAt: text('first_seen_at').notNull(),
+  lastSeenAt: text('last_seen_at').notNull(),
+  lastCheckAt: text('last_check_at'),
+}, (t) => [
+  uniqueIndex('idx_ext_hosts_domain_host').on(t.domainId, t.host),
+  index('idx_ext_hosts_tenant').on(t.tenantId),
+]);
+
+export type ExtHostRow = typeof extHosts.$inferSelect;
+
 /* A known vulnerability on one asset (services/vuln/findings.ts), gathered
    from OSV (agent packages and repository dependencies), Dependabot and
    the version verdict of news. Rebuilt hourly; a finding that is gone gets

@@ -23,6 +23,7 @@ import { AssetsTab, TechnologiesTab } from './hd/InventoryTabs';
 import AgentsTab from './hd/AgentsTab';
 import GithubTab from './hd/GithubTab';
 import RiskTab from './hd/RiskTab';
+import ExternalTab from './hd/ExternalTab';
 import AdminTab from './hd/AdminTab';
 import AccountDialog from './hd/AccountDialog';
 import {
@@ -319,6 +320,9 @@ export default function Layout() {
       case 'assets':
         if (!hasTenant) return <NeedsCompany onPick={pickCompany} />;
         return <AssetsTab key={`assets-${me?.activeTenant?.id}`} onChanged={refreshStackNews} />;
+      case 'external':
+        if (!hasTenant) return <NeedsCompany onPick={pickCompany} />;
+        return <ExternalTab key={`external-${me?.activeTenant?.id}`} />;
       case 'agents':
         if (!hasTenant) return <NeedsCompany onPick={pickCompany} />;
         return <AgentsTab key={`agents-${me?.activeTenant?.id}`} />;

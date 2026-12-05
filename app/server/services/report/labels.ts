@@ -48,6 +48,7 @@ export function reportLabels(lang: 'en' | 'es') {
     noSla: es ? 'sin plazo' : 'no deadline',
     noFix: es ? 'sin parche' : 'no fix yet',
     eolSignal: es ? 'Sin soporte' : 'End of life',
+    externalSignal: es ? 'Expuesto en internet' : 'Internet-facing',
     noOwner: es ? 'sin asignar' : 'unassigned',
     andMore: (v: number) => (es ? `… y ${v} más fuera de plazo.` : `… and ${v} more past the deadline.`),
 

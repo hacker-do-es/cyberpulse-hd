@@ -1,9 +1,11 @@
-/* Known vulnerabilities on each asset of a company, from four sources:
+/* Known vulnerabilities on each asset of a company, from five sources:
 
      osv         agent packages and repository dependencies OSV says are affected
      dependabot  open Dependabot alerts of the company's repositories
      news        news whose CVE is confirmed for the installed version (My Stack)
      eol         software past its end of life (vuln/eol.ts): "EOL-nodejs-20"
+     external    what the internet sees of verified domains (external/surface.ts):
+                 "EXT-TLS-EXPIRED@shop.example.com", on the domain's asset
 
    One finding per asset and CVE (or GHSA id when the advisory has no CVE),
    whatever the number of sources. Stored in asset_findings by refreshFindings;
@@ -17,6 +19,7 @@ import { fromSqlUtc, toSqlUtc } from '../schedule';
 import { getStackNewsWithAssets } from '../stackNews';
 import { requestCves } from './cveSync';
 import { eolFindings } from './eol';
+import { externalFindings } from '../external/surface';
 import { PRIORITIES, priorityOf, priorityRank, riskScore, severityFromCvss, type Priority } from './risk';
 import { deadline, isActionable, slaInfo, type SlaInfo, type SlaPolicy } from './sla';
 
@@ -116,6 +119,11 @@ export async function collectFindings(tenantId: number): Promise<Collected> {
      asset and release cycle, worded by the cycle. */
   for (const e of eolFindings(tenantId)) {
     add({ assetId: e.assetId, vulnId: e.vulnId, cveId: null, technology: e.technology, version: e.version, source: 'eol', fixedIn: e.fixedIn, severity: 'high', url: e.url });
+  }
+
+  /* External attack surface of the verified domains (last daily check). */
+  for (const e of externalFindings(tenantId)) {
+    add({ assetId: e.assetId, vulnId: e.vulnId, cveId: null, technology: e.technology, version: e.version, source: 'external', fixedIn: e.fixedIn, severity: e.severity, url: e.url });
   }
 
   /* CVSS from the cached CVE records; missing ones are fetched in the

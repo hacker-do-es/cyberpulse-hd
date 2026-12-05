@@ -771,3 +771,55 @@ export const riskApi = {
   /* Plain GET with the session cookie: used as a download link. */
   reportUrl: (month: string) => `/api/risk/report?month=${encodeURIComponent(month)}`,
 };
+
+/* ------------------------------------------------------------------ */
+/*  External attack surface                                            */
+/* ------------------------------------------------------------------ */
+
+export type ExtIssueKind =
+  | 'takeover' | 'tls-expired' | 'tls-expiring' | 'tls-invalid' | 'no-https' | 'no-redirect' | 'no-hsts'
+  | 'headers' | 'banner' | 'nonprod' | 'spf-missing' | 'spf-permissive' | 'dmarc-missing' | 'dmarc-none' | 'caa-missing';
+
+export interface ExtIssue { kind: ExtIssueKind; host: string; severity: Severity; detail: string }
+
+export interface ExtDomain {
+  id: number;
+  domain: string;
+  verified: boolean;
+  verifiedAt: string | null;
+  record: string;
+  assetId: number | null;
+  lastCheckAt: string | null;
+  lastError: string | null;
+  checking: boolean;
+  dns: { spf: string | null; dmarc: string | null; caa: boolean | null; error?: boolean } | null;
+  issues: ExtIssue[];
+  hosts: number;
+  live: number;
+}
+
+export interface ExtHost {
+  id: number;
+  domainId: number;
+  host: string;
+  live: boolean;
+  ips: string[];
+  cname: string | null;
+  private: boolean;
+  tls: { validTo: string | null; issuer: string | null; authorized: boolean | null; protocol: string | null } | null;
+  httpsStatus: number | null;
+  httpStatus: number | null;
+  redirectsToHttps: boolean;
+  server: string | null;
+  issues: ExtIssue[];
+  firstSeenAt: string;
+  lastCheckAt: string | null;
+}
+
+export const externalApi = {
+  list: () => call<{ domains: ExtDomain[]; hosts: ExtHost[] }>('GET', '/api/external'),
+  add: (domain: string) => call<{ item: ExtDomain }>('POST', '/api/external/domains', { domain }).then((r) => r.item),
+  verify: (id: number) => call<{ result: 'verified' | 'missing' | 'dns-error'; item: ExtDomain }>('POST', `/api/external/domains/${id}/verify`),
+  check: (id: number) => call<{ started: true }>('POST', `/api/external/domains/${id}/check`),
+  remove: (id: number) => call<{ ok: true }>('DELETE', `/api/external/domains/${id}`),
+};

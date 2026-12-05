@@ -404,6 +404,7 @@ function techLine(f: ReportFinding, t: ReportText): string {
 function signal(f: ReportFinding, t: ReportText): string {
   const parts: string[] = [];
   if (f.vulnId.startsWith('EOL-')) parts.push(t.eolSignal);
+  if (f.vulnId.startsWith('EXT-')) parts.push(t.externalSignal);
   if (f.kev) parts.push('KEV');
   if (typeof f.epss === 'number') parts.push(`EPSS ${f.epss >= 0.1 ? Math.round(f.epss * 100) : (f.epss * 100).toFixed(1)}%`);
   if (typeof f.cvss === 'number') parts.push(`CVSS ${f.cvss.toFixed(1)}`);
