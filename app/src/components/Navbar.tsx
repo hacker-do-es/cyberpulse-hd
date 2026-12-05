@@ -1,9 +1,9 @@
-import { Newspaper, FileText, History, Server, Radio, Settings, Building2, ScrollText, Layers, HardDrive, Bot, Github } from 'lucide-react';
+import { Newspaper, FileText, History, Server, Radio, Settings, Building2, ScrollText, Layers, HardDrive, Bot, Github, Gauge } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { Permission } from '@/services/hdApi';
 import { tr } from '@/lib/i18n';
 
-export type TabId = 'news' | 'my-stack' | 'technologies' | 'assets' | 'agents' | 'github' | 'generate' | 'history' | 'channels' | 'settings' | 'admin' | 'logs';
+export type TabId = 'news' | 'my-stack' | 'risk' | 'technologies' | 'assets' | 'agents' | 'github' | 'generate' | 'history' | 'channels' | 'settings' | 'admin' | 'logs';
 
 interface TabConfig {
   id: TabId;
@@ -16,6 +16,7 @@ interface TabConfig {
 const tabs: TabConfig[] = [
   { id: 'news', label: 'News Feed', icon: <Newspaper size={16} /> },
   { id: 'my-stack', label: 'My Stack', icon: <Server size={16} /> },
+  { id: 'risk', label: 'Risk', icon: <Gauge size={16} /> },
   { id: 'technologies', label: 'Technologies', icon: <Layers size={16} /> },
   { id: 'assets', label: 'Assets', icon: <HardDrive size={16} /> },
   { id: 'agents', label: 'Agents', icon: <Bot size={16} /> },

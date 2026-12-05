@@ -21,6 +21,17 @@ export interface ReportItem {
   assets?: string[];
   /* Most critical asset affected ('none' = no linked asset). */
   tier?: Tier;
+  /* Exploitation signals, already worded ("Exploited (KEV)", "EPSS 34%"). */
+  exploit?: string[];
+}
+
+/* The company's own vulnerabilities (findings on its assets), listed after
+   the news, riskiest first; `more` = eligible ones not listed. */
+export interface FindingsSection {
+  heading: string;
+  items: ReportItem[];
+  more: number;
+  moreLabel: string;
 }
 
 export interface ReportLabels {

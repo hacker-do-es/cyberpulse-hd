@@ -1,0 +1,216 @@
+/* Known vulnerabilities on each asset of a company, from three sources:
+
+     osv         agent packages and repository dependencies OSV says are affected
+     dependabot  open Dependabot alerts of the company's repositories
+     news        news whose CVE is confirmed for the installed version (My Stack)
+
+   One finding per asset and CVE (or GHSA id when the advisory has no CVE),
+   whatever the number of sources. Stored in asset_findings by refreshFindings;
+   the risk of each one is computed when read (threat intel changes daily). */
+
+import { config } from '../../config';
+import type { AssetFindingRow } from '../../db/schema';
+import { cveRepository } from '../../repositories/cveRepository';
+import { findingRepository, type FindingDraft, type OpenFinding } from '../../repositories/findingRepository';
+import { toSqlUtc } from '../schedule';
+import { getStackNewsWithAssets } from '../stackNews';
+import { requestCves } from './cveSync';
+import { priorityOf, priorityRank, riskScore, severityFromCvss, type Priority } from './risk';
+
+const CVE_RE = /^CVE-\d{4}-\d{4,7}$/;
+
+export function vulnUrl(vulnId: string): string {
+  return CVE_RE.test(vulnId)
+    ? `https://nvd.nist.gov/vuln/detail/${vulnId}`
+    : `https://github.com/advisories/${encodeURIComponent(vulnId)}`;
+}
+
+function parseCves(json: string | null): string[] {
+  try {
+    const v = JSON.parse(json ?? '[]');
+    return Array.isArray(v) ? v.map(String).filter((c) => CVE_RE.test(c)) : [];
+  } catch {
+    return [];
+  }
+}
+
+const SEV_ORDER = ['critical', 'high', 'medium', 'low'];
+
+function worseSeverity(a: string | null, b: string | null): string | null {
+  if (!a) return b;
+  if (!b) return a;
+  return SEV_ORDER.indexOf(a) <= SEV_ORDER.indexOf(b) ? a : b;
+}
+
+/* "Debian:13|openssl" → "openssl"; "npm|express|4.17.1" → "express". */
+function packageName(pkg: string | null): string | null {
+  if (!pkg) return null;
+  const parts = pkg.split('|');
+  return parts[1] || null;
+}
+
+interface Collected {
+  drafts: FindingDraft[];
+  unsettled: Set<number>;
+}
+
+/* Gathers the current findings of a company (no writes). */
+export async function collectFindings(tenantId: number): Promise<Collected> {
+  const byKey = new Map<string, FindingDraft & { techs: Set<string> }>();
+  const unsettled = new Set<number>();
+
+  const add = (d: Omit<FindingDraft, 'sources' | 'technology' | 'cvss'> & { source: string; technology: string | null }) => {
+    const key = `${d.assetId}|${d.vulnId}`;
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, {
+        assetId: d.assetId, vulnId: d.vulnId, cveId: d.cveId, technology: null, version: d.version,
+        sources: d.source, fixedIn: d.fixedIn, severity: d.severity, cvss: null, url: d.url,
+        techs: new Set(d.technology ? [d.technology] : []),
+      });
+      return;
+    }
+    if (!prev.sources.split(',').includes(d.source)) prev.sources = `${prev.sources},${d.source}`;
+    if (d.technology) prev.techs.add(d.technology);
+    prev.version ??= d.version;
+    prev.fixedIn ??= d.fixedIn;
+    prev.severity = worseSeverity(prev.severity, d.severity);
+    /* The Dependabot alert page beats a generic NVD link. */
+    if (d.source === 'dependabot' && d.url) prev.url = d.url;
+  };
+
+  for (const l of findingRepository.osvLinks(tenantId)) {
+    if (!l.osvCheckedAt) {
+      unsettled.add(l.assetId);
+      continue;
+    }
+    const name = packageName(l.package) ?? l.technology;
+    for (const cve of parseCves(l.osvCves)) {
+      add({ assetId: l.assetId, vulnId: cve, cveId: cve, technology: name, version: l.version || l.stackVersion || null, source: 'osv', fixedIn: null, severity: null, url: null });
+    }
+  }
+
+  for (const a of findingRepository.dependabotAlerts(tenantId)) {
+    const vulnId = a.cveId && CVE_RE.test(a.cveId) ? a.cveId : a.ghsaId;
+    if (!vulnId) continue;
+    add({
+      assetId: a.assetId, vulnId, cveId: a.cveId && CVE_RE.test(a.cveId) ? a.cveId : null, technology: a.package, version: null,
+      source: 'dependabot', fixedIn: a.fixedIn, severity: SEV_ORDER.includes(a.severity ?? '') ? a.severity : null, url: a.url,
+    });
+  }
+
+  /* News verdicts: only "affected" units on an asset. */
+  const news = await getStackNewsWithAssets(tenantId, Math.min(1000, config.maxNews));
+  for (const n of news.news) {
+    if (n.vuln.status !== 'affected') continue;
+    for (const u of n.vuln.units) {
+      if (u.status !== 'affected' || u.assetId === null || !u.cve) continue;
+      add({ assetId: u.assetId, vulnId: u.cve, cveId: u.cve, technology: u.technology, version: u.version, source: 'news', fixedIn: u.fixedIn ?? null, severity: null, url: null });
+    }
+  }
+
+  /* CVSS from the cached CVE records; missing ones are fetched in the
+     background and picked up by the next refresh. */
+  const cves = Array.from(new Set(Array.from(byKey.values()).map((d) => d.cveId).filter((c): c is string => !!c)));
+  const records = cveRepository.getMany(cves);
+  const missing = cves.filter((c) => !records.has(c));
+  if (missing.length) requestCves(missing);
+
+  const drafts: FindingDraft[] = [];
+  for (const d of byKey.values()) {
+    const cvss = d.cveId ? records.get(d.cveId)?.data?.cvss ?? null : null;
+    const { techs, ...rest } = d;
+    drafts.push({
+      ...rest,
+      technology: Array.from(techs).slice(0, 5).join(', ').slice(0, 200) || null,
+      cvss,
+      severity: rest.severity ?? severityFromCvss(cvss),
+      url: rest.url ?? vulnUrl(rest.vulnId),
+    });
+  }
+  return { drafts, unsettled };
+}
+
+export async function refreshFindings(tenantId: number, now = new Date()): Promise<{ open: number; added: number; resolved: number }> {
+  const { drafts, unsettled } = await collectFindings(tenantId);
+  const r = findingRepository.apply(tenantId, drafts, toSqlUtc(now), unsettled);
+  return { open: drafts.length, ...r };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Reading with risk                                                  */
+/* ------------------------------------------------------------------ */
+
+export interface RankedFinding extends AssetFindingRow {
+  asset: OpenFinding['asset'];
+  kev: boolean;
+  kevDue: string | null;
+  kevRansomware: boolean;
+  epss: number | null;
+  epssPercentile: number | null;
+  score: number;
+  priority: Priority;
+}
+
+export function rank(f: OpenFinding): RankedFinding {
+  const kev = !!f.intel?.kev;
+  const epss = f.intel?.epss ?? null;
+  const score = riskScore({ cvss: f.cvss, severity: f.severity, criticality: f.asset.criticality, kev, epss });
+  const { intel, ...rest } = f;
+  return {
+    ...rest,
+    kev,
+    kevDue: intel?.kevDue ?? null,
+    kevRansomware: !!intel?.kevRansomware,
+    epss,
+    epssPercentile: intel?.epssPercentile ?? null,
+    score,
+    priority: priorityOf(score, kev, f.asset.criticality),
+  };
+}
+
+/* Most urgent first: priority, then score, KEV, EPSS, CVSS. */
+export function compareRanked(a: RankedFinding, b: RankedFinding): number {
+  return priorityRank(a.priority) - priorityRank(b.priority)
+    || b.score - a.score
+    || Number(b.kev) - Number(a.kev)
+    || (b.epss ?? -1) - (a.epss ?? -1)
+    || (b.cvss ?? -1) - (a.cvss ?? -1)
+    || a.vulnId.localeCompare(b.vulnId);
+}
+
+export function rankedFindings(list: OpenFinding[]): RankedFinding[] {
+  return list.map(rank).sort(compareRanked);
+}
+
+export interface AssetRisk {
+  asset: OpenFinding['asset'];
+  score: number;
+  priority: Priority;
+  findings: number;
+  kev: number;
+  byPriority: Record<Priority, number>;
+  top: Pick<RankedFinding, 'vulnId' | 'technology' | 'version' | 'fixedIn' | 'kev' | 'epss' | 'cvss' | 'score'> | null;
+}
+
+/* One row per asset with open findings, riskiest first. */
+export function assetRisks(ranked: RankedFinding[]): AssetRisk[] {
+  const by = new Map<number, AssetRisk>();
+  for (const f of ranked) {
+    let r = by.get(f.assetId);
+    if (!r) {
+      r = { asset: f.asset, score: 0, priority: 'low', findings: 0, kev: 0, byPriority: { critical: 0, high: 0, medium: 0, low: 0 }, top: null };
+      by.set(f.assetId, r);
+    }
+    r.findings++;
+    if (f.kev) r.kev++;
+    r.byPriority[f.priority]++;
+    /* `ranked` is sorted: the first finding seen is the asset's worst. */
+    if (!r.top) {
+      r.top = { vulnId: f.vulnId, technology: f.technology, version: f.version, fixedIn: f.fixedIn, kev: f.kev, epss: f.epss, cvss: f.cvss, score: f.score };
+      r.score = f.score;
+      r.priority = f.priority;
+    }
+  }
+  return Array.from(by.values()).sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || b.score - a.score || b.kev - a.kev || b.findings - a.findings);
+}

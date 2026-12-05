@@ -1,5 +1,5 @@
 import { escapeHtml, fillPlaceholdersHtml } from './html';
-import { countLabel, groupByTier, severityCounts, type ReportItem, type ReportLabels, type Tier } from '../reportLayout';
+import { countLabel, groupByTier, severityCounts, type FindingsSection, type ReportItem, type ReportLabels, type Tier } from '../reportLayout';
 
 /* The digest as an email: a table layout that renders the same in Gmail,
    Outlook and Apple Mail, plus a plain-text alternative. Neutral styling,
@@ -18,6 +18,7 @@ export interface EmailDigest {
   defaultFooter: string;
   summary: string | null;
   items: EmailItem[];
+  findings?: FindingsSection;
   /* Free text shown instead of the item list (test message). */
   body?: string;
   labels: ReportLabels & { summary: string };
@@ -63,8 +64,9 @@ export function renderEmailHtml(d: EmailDigest): string {
   }
 
   /* At a glance: counts per severity, and how many hit critical assets. */
-  const counts = severityCounts(d.items);
-  const critical = d.items.filter((i) => i.tier === 'high').length;
+  const everything = [...d.items, ...(d.findings?.items ?? [])];
+  const counts = severityCounts(everything);
+  const critical = everything.filter((i) => i.tier === 'high').length;
   if (counts.length) {
     const chips = counts.map(([sev, n]) =>
       `<span style="display:inline-block;background:${SEVERITY_COLOR[sev] ?? '#374151'};color:#ffffff;font-size:12px;font-weight:700;border-radius:12px;padding:4px 10px;margin:0 6px 6px 0;">${escapeHtml(countLabel(d.labels, sev, n))}</span>`).join('');
@@ -85,6 +87,18 @@ export function renderEmailHtml(d: EmailDigest): string {
       ));
     }
     parts.push(row(group.items.map((it) => card(it, d.labels)).join(''), '4px 28px'));
+  }
+
+  const f = d.findings;
+  if (f && f.items.length) {
+    parts.push(row(
+      `<div style="margin-top:18px;border-left:4px solid #7c3aed;padding:6px 12px;background:#f5f3ff;border-radius:0 4px 4px 0;">` +
+      `<span style="font-size:13px;font-weight:800;letter-spacing:.06em;color:#6d28d9;">${escapeHtml(f.heading.toUpperCase())}</span>` +
+      ` <span style="font-size:12px;color:#6b7280;">(${f.items.length + f.more})</span></div>`,
+      '8px 28px 4px',
+    ));
+    parts.push(row(f.items.map((it) => card(it, d.labels)).join(''), '4px 28px'));
+    if (f.more > 0) parts.push(row(`<p style="margin:0;font-size:13px;color:#6b7280;font-style:italic;">${escapeHtml(f.moreLabel)}</p>`, '0 28px 8px'));
   }
 
   const footer = d.footerHtml === null
@@ -111,7 +125,8 @@ function card(it: EmailItem, labels: EmailDigest['labels']): string {
     ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" style="color:#111827;text-decoration:none;font-weight:700;">${title}</a>`
     : `<span style="font-weight:700;color:#111827;">${title}</span>`;
   const pills = `<span style="display:inline-block;background:${color};color:#ffffff;font-size:10px;font-weight:800;letter-spacing:.06em;border-radius:3px;padding:2px 7px;">${escapeHtml(labels.severity[sev] ?? sev.toUpperCase())}</span>` +
-    (typeof it.cvss === 'number' ? ` <span style="display:inline-block;border:1px solid ${color};color:${color};font-size:10px;font-weight:700;border-radius:3px;padding:1px 6px;">CVSS ${it.cvss.toFixed(1)}</span>` : '');
+    (typeof it.cvss === 'number' ? ` <span style="display:inline-block;border:1px solid ${color};color:${color};font-size:10px;font-weight:700;border-radius:3px;padding:1px 6px;">CVSS ${it.cvss.toFixed(1)}</span>` : '') +
+    (it.exploit ?? []).map((e) => ` <span style="display:inline-block;background:#111827;color:#fde047;font-size:10px;font-weight:800;border-radius:3px;padding:2px 7px;">&#9888; ${escapeHtml(e)}</span>`).join('');
   const meta = [...(it.cves ?? []).slice(0, 3), it.source].filter(Boolean).map(escapeHtml).join(' &middot; ');
   let fix = '';
   if (it.fixes?.length) {
@@ -145,16 +160,19 @@ export function renderEmailText(d: EmailDigest): string {
   const lines: string[] = [d.subject];
   if (d.body) lines.push('', d.body);
   if (d.summary) lines.push('', `${d.labels.summary}:`, d.summary);
-  const counts = severityCounts(d.items).map(([sev, n]) => countLabel(d.labels, sev, n));
-  const critical = d.items.filter((i) => i.tier === 'high').length;
+  const everything = [...d.items, ...(d.findings?.items ?? [])];
+  const counts = severityCounts(everything).map(([sev, n]) => countLabel(d.labels, sev, n));
+  const critical = everything.filter((i) => i.tier === 'high').length;
   if (critical && d.labels.inCritical) counts.push(`${critical} ${d.labels.inCritical}`);
   if (counts.length) lines.splice(1, 0, counts.join(' · '));
-  for (const group of groupByTier(d.items)) {
-    if (group.tier) lines.push('', `== ${(d.labels.tiers?.[group.tier] ?? group.tier).toUpperCase()} (${group.items.length}) ==`);
+  const sections = groupByTier(d.items).map((g) => ({ title: g.tier ? `${(d.labels.tiers?.[g.tier] ?? g.tier).toUpperCase()} (${g.items.length})` : null, items: g.items }));
+  if (d.findings?.items.length) sections.push({ title: `${d.findings.heading.toUpperCase()} (${d.findings.items.length + d.findings.more})`, items: d.findings.items });
+  for (const group of sections) {
+    if (group.title) lines.push('', `== ${group.title} ==`);
     for (const it of group.items) {
       const sev = (it.severity || 'low').toLowerCase();
       lines.push('', `[${d.labels.severity[sev] ?? sev.toUpperCase()}] ${it.title}`);
-      const meta = [...(it.cves ?? []).slice(0, 3), ...(typeof it.cvss === 'number' ? [`CVSS ${it.cvss.toFixed(1)}`] : []), it.source];
+      const meta = [...(it.exploit ?? []).map((e) => `! ${e}`), ...(it.cves ?? []).slice(0, 3), ...(typeof it.cvss === 'number' ? [`CVSS ${it.cvss.toFixed(1)}`] : []), it.source];
       lines.push(`  ${meta.join(' · ')}`);
       if (it.fixes?.length) {
         for (const f of it.fixes) lines.push(`  ${f.technology}${f.version ? ` ${f.version}` : ''}${f.fixedIn ? ` -> ${d.labels.updateTo ?? 'update to'} ${f.fixedIn}` : ''}`);
@@ -164,6 +182,7 @@ export function renderEmailText(d: EmailDigest): string {
       if (url) lines.push(`  ${url}`);
     }
   }
+  if (d.findings && d.findings.more > 0) lines.push('', d.findings.moreLabel);
   if (d.footerHtml === null && d.defaultFooter) lines.push('', '--', d.defaultFooter);
   else if (d.footerHtml) {
     const t = htmlToText(fillPlaceholdersHtml(d.footerHtml, d.company, d.count));

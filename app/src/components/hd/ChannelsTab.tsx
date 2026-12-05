@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { HardDrive, History, Linkedin, Mail, Pencil, Plus, Radio, Send, Trash2, Zap } from 'lucide-react';
+import { HardDrive, History, Linkedin, Mail, Pencil, Plus, Radio, Send, Siren, Target, Trash2, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -109,6 +109,8 @@ export default function ChannelsTab() {
                       {!c.active && <Badge>{tr("Paused")}</Badge>}
                       {c.useAi && <Badge><Zap size={10} /> {tr("AI summary")}</Badge>}
                       {c.type !== 'linkedin' && c.verifiedOnly && <Badge tone="accent">{tr("Confirmed CVEs only")}</Badge>}
+                      {c.type !== 'linkedin' && c.includeFindings && <Badge><Target size={10} /> {tr("Asset vulnerabilities")}</Badge>}
+                      {c.type !== 'linkedin' && c.urgentKev && <Badge tone="bad"><Siren size={10} /> {tr("Urgent KEV alerts")}</Badge>}
                       {c.includeAssets && <Badge tone="warn"><HardDrive size={10} /> {tr("Lists assets")}</Badge>}
                       {c.minAssetCriticality && <Badge>{tr('Assets ≥ {level}', { level: criticalityLabel(c.minAssetCriticality) })}</Badge>}
                     </div>
@@ -157,7 +159,8 @@ function toInput(c: Channel, patch: Partial<ChannelInput> = {}): ChannelInput {
   return {
     name: c.name, type: c.type, active: c.active, schedule: c.schedule,
     minSeverity: c.minSeverity, maxItems: c.maxItems, useAi: c.useAi,
-    includeAssets: c.includeAssets, minAssetCriticality: c.minAssetCriticality, verifiedOnly: c.verifiedOnly, ...patch,
+    includeAssets: c.includeAssets, minAssetCriticality: c.minAssetCriticality, verifiedOnly: c.verifiedOnly,
+    includeFindings: c.includeFindings, urgentKev: c.urgentKev, ...patch,
   };
 }
 
@@ -179,7 +182,7 @@ const EMPTY: ChannelInput = {
   name: '', type: 'slack', webhookUrl: '', active: true,
   schedule: { type: 'weekly', intervalHours: 6, timeOfDay: '08:30', weekdays: [1, 2, 3, 4, 5] },
   minSeverity: 'medium', maxItems: 15, useAi: true, header: null, footer: null, headerHtml: null, footerHtml: null,
-  includeAssets: false, minAssetCriticality: null, verifiedOnly: true,
+  includeAssets: false, minAssetCriticality: null, verifiedOnly: true, includeFindings: true, urgentKev: false,
 };
 
 const splitRecipients = (t: string) => t.split(/[\s,;]+/).map((r) => r.trim()).filter(Boolean);
@@ -466,6 +469,30 @@ function ChannelDialog({ channel, aiConfigured, onClose, onSaved }: {
                 </span>
               </span>
             </label>
+          )}
+
+          {f.type !== 'linkedin' && (
+            <fieldset className="space-y-3 border border-border-default rounded-lg p-4">
+              <legend className="px-1 text-xs font-medium text-text-secondary">{tr("Vulnerabilities on the company's assets")}</legend>
+              <label className="flex items-start gap-3 cursor-pointer">
+                <Switch checked={f.includeFindings !== false} onCheckedChange={(v) => setF({ ...f, includeFindings: v })} className="mt-0.5" />
+                <span className="text-sm">
+                  <span className="text-text-primary">{tr("Add the vulnerabilities found on the assets")}</span>
+                  <span className="block text-xs text-text-tertiary">
+                    {tr("CVEs on agent packages, repository dependencies and Dependabot alerts that this channel has not sent yet, riskiest first (see the Risk tab). The minimum severity above applies to their risk priority.")}
+                  </span>
+                </span>
+              </label>
+              <label className="flex items-start gap-3 cursor-pointer">
+                <Switch checked={!!f.urgentKev} onCheckedChange={(v) => setF({ ...f, urgentKev: v })} className="mt-0.5" />
+                <span className="text-sm">
+                  <span className="text-text-primary">{tr("Send actively exploited vulnerabilities right away")}</span>
+                  <span className="block text-xs text-text-tertiary">
+                    {tr("When a vulnerability on an asset is in CISA's catalog of exploited vulnerabilities (KEV), an alert goes out within the hour instead of waiting for the schedule. Each one is sent once.")}
+                  </span>
+                </span>
+              </label>
+            </fieldset>
           )}
 
           {f.type !== 'linkedin' && (

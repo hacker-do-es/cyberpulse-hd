@@ -57,6 +57,65 @@ async function cvesOfAdvisory(id: string): Promise<string[]> {
   return cves;
 }
 
+/* Distro records (DEBIAN-CVE-…, UBUNTU-CVE-…) list every CVE the security
+   team triaged, including those it judged irrelevant for the distro:
+   Debian urgency "unimportant" (e.g. Firefox ESR built against the system
+   libvpx, an OpenSSH flaw that needs musl) and Ubuntu priority "negligible".
+   Those are dropped. Cached per record; a record that cannot be read keeps
+   its CVE (better a false alarm than a hidden vulnerability). */
+interface DistroTriage {
+  /* "Debian:13|firefox-esr" entries marked unimportant. */
+  unimportant: Set<string>;
+  negligible: boolean;
+}
+const distroTriage = new Map<string, DistroTriage>();
+const DISTRO_ID = /^(DEBIAN|UBUNTU)-CVE-/;
+
+async function triageOf(id: string): Promise<DistroTriage | null> {
+  const hit = distroTriage.get(id);
+  if (hit) return hit;
+  try {
+    const res = await doFetch(VULN_URL + encodeURIComponent(id), {
+      headers: { Accept: 'application/json', 'User-Agent': 'CyberPulse/1.0' },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    const t: DistroTriage = { unimportant: new Set(), negligible: false };
+    for (const a of Array.isArray(json?.affected) ? json.affected : []) {
+      if (String(a?.ecosystem_specific?.urgency ?? '').toLowerCase() === 'unimportant') {
+        t.unimportant.add(`${a?.package?.ecosystem}|${a?.package?.name}`);
+      }
+    }
+    t.negligible = (Array.isArray(json?.severity) ? json.severity : [])
+      .some((s: any) => s?.type === 'Ubuntu' && String(s?.score ?? '').toLowerCase() === 'negligible');
+    if (distroTriage.size > 50000) distroTriage.clear();
+    distroTriage.set(id, t);
+    return t;
+  } catch {
+    return null;
+  }
+}
+
+/* Is this distro record noise for this package? */
+export function isDistroNoise(t: DistroTriage | null, ecosystem: string, name: string): boolean {
+  if (!t) return false;
+  return t.negligible || t.unimportant.has(`${ecosystem}|${name}`);
+}
+
+async function triageAll(ids: string[]): Promise<Map<string, DistroTriage | null>> {
+  const out = new Map<string, DistroTriage | null>();
+  let i = 0;
+  const worker = async () => {
+    while (i < ids.length) {
+      const id = ids[i++];
+      out.set(id, await triageOf(id));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, ids.length) }, worker));
+  return out;
+}
+
 async function resolveAdvisories(ids: string[]): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();
   let i = 0;
@@ -89,6 +148,7 @@ export async function osvCvesFor(pkgs: Array<{ ecosystem: string; name: string; 
     let queries = chunk.map((p) => ({ package: { name: p.name, ecosystem: p.ecosystem }, version: p.version }));
     const acc: Array<Set<string>> = chunk.map(() => new Set());
     const advisories: Array<Set<string>> = chunk.map(() => new Set());
+    const distro: Array<Set<string>> = chunk.map(() => new Set());
     let pending = queries.map((_, idx) => idx);
     /* Results are paginated per query; follow page tokens (bounded). */
     for (let page = 0; page < 10 && pending.length; page++) {
@@ -99,7 +159,8 @@ export async function osvCvesFor(pkgs: Array<{ ecosystem: string; name: string; 
         for (const v of r?.vulns ?? []) {
           const id = String(v?.id ?? '');
           const m = id.match(CVE_IN_ID);
-          if (m) acc[idx].add(m[0]);
+          if (m && DISTRO_ID.test(id)) distro[idx].add(id);
+          else if (m) acc[idx].add(m[0]);
           else if (id) advisories[idx].add(id);
         }
         if (r?.next_page_token) {
@@ -113,6 +174,10 @@ export async function osvCvesFor(pkgs: Array<{ ecosystem: string; name: string; 
        silently dropping it would turn "affected" into "not affected". */
     const resolved = await resolveAdvisories(Array.from(new Set(advisories.flatMap((a) => Array.from(a)))));
     advisories.forEach((set, idx) => set.forEach((id) => (resolved.get(id) ?? []).forEach((c) => acc[idx].add(c))));
+    const triage = await triageAll(Array.from(new Set(distro.flatMap((d) => Array.from(d)))));
+    distro.forEach((set, idx) => set.forEach((id) => {
+      if (!isDistroNoise(triage.get(id) ?? null, chunk[idx].ecosystem, chunk[idx].name)) acc[idx].add(id.match(CVE_IN_ID)![0]);
+    }));
     out.push(...acc.map((s) => Array.from(s).sort()));
     queries = [];
   }

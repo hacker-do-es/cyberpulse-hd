@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { ROLES, type Role } from '../shared/permissions';
-import { sqliteTable, integer, text, index, uniqueIndex, primaryKey, check, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, integer, real, text, index, uniqueIndex, primaryKey, check, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 
 /* Single source of truth for the database structure. Changes here are turned
    into SQL migrations with `npm run db:generate` (drizzle-kit) and applied on
@@ -257,6 +257,11 @@ export const channels = sqliteTable('channels', {
   /* Digest channels only: send just the news whose CVE is confirmed to
      affect the installed version of an asset or stack row. */
   verifiedOnly: integer('verified_only', { mode: 'boolean' }).notNull().default(true),
+  /* Digest channels only: add the company's own open findings (CVEs on its
+     assets, see assetFindings) not sent yet, and send right away (not on
+     the schedule) any finding that is being actively exploited (CISA KEV). */
+  includeFindings: integer('include_findings', { mode: 'boolean' }).notNull().default(false),
+  urgentKev: integer('urgent_kev', { mode: 'boolean' }).notNull().default(false),
 }, (t) => [
   index('idx_channels_tenant').on(t.tenantId),
   index('idx_channels_next_run').on(t.nextRunAt),
@@ -442,6 +447,64 @@ export const cveRecords = sqliteTable('cve_records', {
 }, (t) => [index('idx_cve_records_fetched').on(t.fetchedAt)]);
 
 export type CveRecordRow = typeof cveRecords.$inferSelect;
+
+/* Threat intelligence per CVE (shared): CISA's Known Exploited
+   Vulnerabilities catalog and FIRST's EPSS exploitation probability.
+   Refreshed daily (services/vuln/intel.ts). */
+export const cveIntel = sqliteTable('cve_intel', {
+  cveId: text('cve_id').primaryKey(),
+  kev: integer('kev', { mode: 'boolean' }).notNull().default(false),
+  /* KEV: date added, CISA's remediation due date (YYYY-MM-DD), and whether
+     it is known to be used in ransomware campaigns. */
+  kevAdded: text('kev_added'),
+  kevDue: text('kev_due'),
+  kevRansomware: integer('kev_ransomware', { mode: 'boolean' }).notNull().default(false),
+  /* EPSS probability of exploitation in the next 30 days (0-1) and its percentile. */
+  epss: real('epss'),
+  epssPercentile: real('epss_percentile'),
+  epssAt: text('epss_at'),
+  updatedAt: text('updated_at'),
+}, (t) => [index('idx_cve_intel_kev').on(t.kev)]);
+
+export type CveIntelRow = typeof cveIntel.$inferSelect;
+
+/* A known vulnerability on one asset (services/vuln/findings.ts), gathered
+   from OSV (agent packages and repository dependencies), Dependabot and
+   the version verdict of news. Rebuilt hourly; a finding that is gone gets
+   resolvedAt (and loses it if it comes back). vulnId = CVE id, or the
+   GHSA id of an advisory without CVE. */
+export const assetFindings = sqliteTable('asset_findings', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: integer('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  assetId: integer('asset_id').notNull().references(() => assets.id, { onDelete: 'cascade' }),
+  vulnId: text('vuln_id').notNull(),
+  cveId: text('cve_id'),
+  technology: text('technology'),
+  version: text('version'),
+  /* Comma-separated: osv, dependabot, news */
+  sources: text('sources').notNull(),
+  fixedIn: text('fixed_in'),
+  /* critical | high | medium | low | null (unknown) */
+  severity: text('severity'),
+  cvss: real('cvss'),
+  url: text('url'),
+  firstSeenAt: text('first_seen_at').notNull(),
+  lastSeenAt: text('last_seen_at').notNull(),
+  resolvedAt: text('resolved_at'),
+}, (t) => [
+  uniqueIndex('idx_asset_findings_asset_vuln').on(t.assetId, t.vulnId),
+  index('idx_asset_findings_tenant').on(t.tenantId, t.resolvedAt),
+  index('idx_asset_findings_cve').on(t.cveId),
+]);
+
+export type AssetFindingRow = typeof assetFindings.$inferSelect;
+
+/* Which findings a channel already delivered (digest or urgent alert). */
+export const channelSentFindings = sqliteTable('channel_sent_findings', {
+  channelId: integer('channel_id').notNull().references(() => channels.id, { onDelete: 'cascade' }),
+  findingId: integer('finding_id').notNull().references(() => assetFindings.id, { onDelete: 'cascade' }),
+  sentAt: text('sent_at').default(now),
+}, (t) => [primaryKey({ columns: [t.channelId, t.findingId] })]);
 
 /* ------------------------------------------------------------------ */
 /*  Inventory agents                                                   */

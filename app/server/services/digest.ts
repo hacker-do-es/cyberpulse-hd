@@ -8,7 +8,11 @@ import type { TechStackItem } from './techMatcher';
 import { verdictContext } from './vuln/context';
 import { syncCves } from './vuln/cveSync';
 import { affectedAssetIds, articleCves, evaluateArticle, type ArticleVuln } from './vuln/verdict';
-import type { ReportItem, Tier } from './reportLayout';
+import type { FindingsSection, ReportItem, Tier } from './reportLayout';
+import { intelRepository } from '../repositories/intelRepository';
+import { findingRepository } from '../repositories/findingRepository';
+import { rankedFindings, type RankedFinding } from './vuln/findings';
+import { priorityRank } from './vuln/risk';
 import { renderMessage, renderTestPreview, type DigestItem, renderPlain } from './webhooks';
 import { renderEmailHtml, renderEmailText, type EmailDigest } from './mail/render';
 import type { OutgoingEmail } from './mail/send';
@@ -50,6 +54,13 @@ const LABELS = {
     test: (tenant: string) => `Mensaje de prueba de Hacker-Do CyberPulse para ${tenant}. Si lo ves, el canal está bien configurado.`,
     testCustom: (tenant: string) => `Mensaje de prueba para ${tenant}. Si lo ves, el canal está bien configurado. Así se verán el encabezado y el pie de cada resumen.`,
     language: 'Spanish (Spain)',
+    findings: 'Vulnerabilidades en tus activos',
+    findingsMore: (n: number) => `Y ${n} ${n === 1 ? 'vulnerabilidad más' : 'vulnerabilidades más'} de menor prioridad: ver la pestaña Riesgo de CyberPulse.`,
+    urgentHeading: (tenant: string, n: number) => `⚠ Hacker-Do CyberPulse · ${tenant} · ${n} ${n === 1 ? 'vulnerabilidad explotada activamente' : 'vulnerabilidades explotadas activamente'} en tus activos`,
+    kev: 'Explotada activamente (CISA KEV)',
+    ransomware: 'usada en ransomware',
+    kevDue: (d: string) => `CISA: corregir antes del ${d}`,
+    sources: { osv: 'OSV', dependabot: 'Dependabot', news: 'Noticias' } as Record<string, string>,
   },
   en: {
     heading: (tenant: string, n: number) => `Hacker-Do CyberPulse · ${tenant} · ${n} security ${n === 1 ? 'update' : 'updates'} for your stack`,
@@ -68,6 +79,13 @@ const LABELS = {
     test: (tenant: string) => `Hacker-Do CyberPulse test message for ${tenant}. If you can read this, the channel works.`,
     testCustom: (tenant: string) => `Test message for ${tenant}. If you can read this, the channel works. This is how every digest's header and footer will look.`,
     language: 'English',
+    findings: 'Vulnerabilities on your assets',
+    findingsMore: (n: number) => `And ${n} lower-priority ${n === 1 ? 'vulnerability' : 'vulnerabilities'}: see the Risk tab in CyberPulse.`,
+    urgentHeading: (tenant: string, n: number) => `⚠ Hacker-Do CyberPulse · ${tenant} · ${n} actively exploited ${n === 1 ? 'vulnerability' : 'vulnerabilities'} on your assets`,
+    kev: 'Actively exploited (CISA KEV)',
+    ransomware: 'used in ransomware',
+    kevDue: (d: string) => `CISA: fix by ${d}`,
+    sources: { osv: 'OSV', dependabot: 'Dependabot', news: 'News' } as Record<string, string>,
   },
 } as const;
 
@@ -121,6 +139,8 @@ export interface Candidate {
   cvss?: number | null;
   /* Most critical asset this item affects (set when assets are known). */
   tier?: Tier;
+  /* Verified items: KEV / EPSS of the affected CVEs. */
+  exploited?: { kev: boolean; ransomware: boolean; epss: number | null };
 }
 
 /* Why a run found nothing to send (recorded in the delivery log). */
@@ -201,6 +221,7 @@ export async function selectCandidates(
     })
     /* Critical assets first, so they survive the max-items cut. */
     .sort((a, b) => (TIER_RANK[b.tier ?? 'none'] - TIER_RANK[a.tier ?? 'none'])
+      || Number(!!b.exploited?.kev) - Number(!!a.exploited?.kev)
       || (SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0) || (b.cvss ?? -1) - (a.cvss ?? -1) || b.score - a.score)
     .slice(0, Math.max(1, Math.min(channel.maxItems, 50)));
 }
@@ -219,6 +240,7 @@ async function onlyConfirmed(tenantId: number, candidates: Candidate[], stats?: 
     }
   }
   const ctx = verdictContext(tenantId, all);
+  const intel = intelRepository.getMany(all);
   const out: Candidate[] = [];
   for (const c of candidates) {
     const vuln = evaluateArticle(cves.get(c.id) ?? [], c.matchedStackIds, ctx);
@@ -232,9 +254,17 @@ async function onlyConfirmed(tenantId: number, candidates: Candidate[], stats?: 
     const hit = vuln.units.filter((u) => u.status === 'affected');
     const cvssValues = Array.from(new Set(hit.map((u) => u.cve).filter((x): x is string => !!x)))
       .map((id) => ctx.records.get(id)?.data?.cvss).filter((x): x is number => typeof x === 'number');
+    const hitCves = Array.from(new Set(hit.map((u) => u.cve).filter((x): x is string => !!x)));
+    const intels = hitCves.map((id) => intel.get(id)).filter((x) => !!x);
+    const epssValues = intels.map((i) => i!.epss).filter((x): x is number => typeof x === 'number');
     out.push({
       ...c,
       vuln,
+      exploited: {
+        kev: intels.some((i) => i!.kev),
+        ransomware: intels.some((i) => i!.kevRansomware),
+        epss: epssValues.length ? Math.max(...epssValues) : null,
+      },
       cvss: cvssValues.length ? Math.max(...cvssValues) : null,
       matchedStackIds: Array.from(new Set(hit.map((u) => u.stackId))),
       matchedTech: Array.from(new Set(hit.map((u) => u.technology))),
@@ -267,7 +297,66 @@ function toReportItem(item: Candidate, labels: Labels): ReportItem {
     if (!fixes.has(key)) fixes.set(key, { technology: u.technology, version: u.version, ...(u.fixedIn ? { fixedIn: u.fixedIn } : {}) });
   }
   const cves = Array.from(new Set(item.vuln.units.filter((u) => u.status === 'affected' && u.cve).map((u) => u.cve!)));
-  return { ...base, cves, cvss: item.cvss ?? null, fixes: Array.from(fixes.values()) };
+  const exploit = exploitBadges(labels, item.exploited?.kev ?? false, item.exploited?.ransomware ?? false, item.exploited?.epss ?? null, null);
+  return { ...base, cves, cvss: item.cvss ?? null, fixes: Array.from(fixes.values()), ...(exploit.length ? { exploit } : {}) };
+}
+
+/* "Actively exploited (CISA KEV)", "used in ransomware", "EPSS 34%" (shown from 1%). */
+export function exploitBadges(labels: Labels, kev: boolean, ransomware: boolean, epss: number | null, kevDue: string | null): string[] {
+  const out: string[] = [];
+  if (kev) out.push(labels.kev);
+  if (kev && ransomware) out.push(labels.ransomware);
+  if (kev && kevDue) out.push(labels.kevDue(kevDue));
+  if (typeof epss === 'number' && epss >= 0.01) out.push(`EPSS ${epss >= 0.1 ? Math.round(epss * 100) : (epss * 100).toFixed(1)}%`);
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Findings (the company's own vulnerabilities)                       */
+/* ------------------------------------------------------------------ */
+
+const PRIORITY_FOR_SEVERITY: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+
+/* Open findings this channel has not sent, at or above its minimum
+   severity (compared with the finding's risk priority) and asset
+   criticality, riskiest first. `kevOnly` = urgent alerts. */
+export function selectFindings(channel: ChannelRow, kevOnly = false): RankedFinding[] {
+  const maxRank = PRIORITY_FOR_SEVERITY[channel.minSeverity] ?? 3;
+  const minCrit = channel.minAssetCriticality ? criticalityRank(channel.minAssetCriticality) : -1;
+  return rankedFindings(findingRepository.unsent(channel.id, channel.tenantId))
+    .filter((f) => (kevOnly ? f.kev : priorityRank(f.priority) <= maxRank))
+    .filter((f) => criticalityRank(f.asset.criticality) >= minCrit);
+}
+
+function findingAssetLabel(f: RankedFinding, labels: Labels): string {
+  const crit = labels.criticality[f.asset.criticality] ?? f.asset.criticality;
+  const parts = [f.asset.name, f.asset.hostname, f.asset.ip].filter((p): p is string => Boolean(p));
+  return `${parts.join(' · ')} (${crit})`;
+}
+
+export function findingItem(f: RankedFinding, labels: Labels, includeAssets: boolean): ReportItem {
+  const tech = f.technology ? `${f.technology}${f.version ? ` ${f.version}` : ''}` : null;
+  const exploit = exploitBadges(labels, f.kev, f.kevRansomware, f.epss, f.kevDue);
+  return {
+    title: tech ? `${f.vulnId} · ${tech}` : f.vulnId,
+    url: f.url ?? '',
+    source: f.sources.split(',').map((s) => labels.sources[s] ?? s).join(' + '),
+    severity: f.priority,
+    matchedTech: [],
+    cves: [],
+    cvss: f.cvss,
+    fixes: f.technology && f.fixedIn ? [{ technology: f.technology, version: f.version, fixedIn: f.fixedIn }] : [],
+    ...(includeAssets ? { assets: [findingAssetLabel(f, labels)] } : {}),
+    tier: f.asset.criticality as Tier,
+    ...(exploit.length ? { exploit } : {}),
+  };
+}
+
+export function findingsSection(language: string | undefined, picked: RankedFinding[], eligible: number, includeAssets: boolean): FindingsSection | undefined {
+  if (!picked.length) return undefined;
+  const labels = labelsFor(language);
+  const more = eligible - picked.length;
+  return { heading: labels.findings, items: picked.map((f) => findingItem(f, labels, includeAssets)), more, moreLabel: labels.findingsMore(more) };
 }
 
 function reportLabels(labels: Labels) {
@@ -336,16 +425,38 @@ export async function aiSummary(tenantId: number, language: string, items: Candi
 /*  Messages                                                           */
 /* ------------------------------------------------------------------ */
 
-export function digestText(channel: ChannelRow, tenant: Pick<TenantRow, 'name' | 'language'>, items: Candidate[], summary: string | null): string {
+export function digestText(channel: ChannelRow, tenant: Pick<TenantRow, 'name' | 'language'>, items: Candidate[], summary: string | null, findings?: FindingsSection): string {
   const labels = labelsFor(tenant.language);
   const digestItems: DigestItem[] = items.map((i) => toReportItem(i, labels));
+  const count = items.length + (findings ? findings.items.length + findings.more : 0);
   return renderMessage(channel.type, {
-    heading: heading(channel, labels, tenant.name, items.length),
+    heading: heading(channel, labels, tenant.name, count),
     summary,
     items: digestItems,
     footer: footer(channel, labels),
     labels: reportLabels(labels),
+    findings,
   }).text;
+}
+
+/* Urgent alert: only actively exploited findings, sent outside the schedule. */
+export function urgentText(channel: ChannelRow, tenant: Pick<TenantRow, 'name' | 'language'>, findings: FindingsSection): string {
+  const labels = labelsFor(tenant.language);
+  const n = findings.items.length + findings.more;
+  return renderMessage(channel.type, {
+    heading: labels.urgentHeading(tenant.name, n),
+    items: [],
+    footer: footer(channel, labels),
+    labels: reportLabels(labels),
+    findings,
+  }).text;
+}
+
+export function urgentEmail(channel: EmailBranding, tenant: Pick<TenantRow, 'name' | 'language'>, findings: FindingsSection): OutgoingEmail {
+  const labels = labelsFor(tenant.language);
+  const n = findings.items.length + findings.more;
+  /* The urgent subject replaces the channel's custom header on purpose. */
+  return toEmail(emailDigest({ ...channel, headerText: null, headerHtml: null }, tenant, n, { subject: labels.urgentHeading(tenant.name, n), findings }));
 }
 
 /* With custom branding the test doubles as a preview of header and footer. */
@@ -390,10 +501,12 @@ function toEmail(d: EmailDigest): OutgoingEmail {
   return { subject: d.subject, html: renderEmailHtml(d), text: renderEmailText(d) };
 }
 
-export function digestEmail(channel: EmailBranding, tenant: Pick<TenantRow, 'name' | 'language'>, items: Candidate[], summary: string | null): OutgoingEmail {
-  return toEmail(emailDigest(channel, tenant, items.length, {
+export function digestEmail(channel: EmailBranding, tenant: Pick<TenantRow, 'name' | 'language'>, items: Candidate[], summary: string | null, findings?: FindingsSection): OutgoingEmail {
+  const count = items.length + (findings ? findings.items.length + findings.more : 0);
+  return toEmail(emailDigest(channel, tenant, count, {
     summary,
     items: items.map((i) => toReportItem(i, labelsFor(tenant.language))),
+    findings,
   }));
 }
 

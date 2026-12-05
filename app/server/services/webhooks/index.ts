@@ -2,7 +2,7 @@ import type { ChannelType } from '../../db/schema';
 import { flags } from '../../config';
 import { postJson as realPostJson, WebhookError } from './http';
 import { parseStoredTelegramTarget, telegramApiUrl } from './telegram';
-import { countLabel, groupByTier, severityCounts, type ReportItem, type ReportLabels, type Tier } from '../reportLayout';
+import { countLabel, groupByTier, severityCounts, type FindingsSection, type ReportItem, type ReportLabels, type Tier } from '../reportLayout';
 
 /* Slack / Rocket.Chat / Discord incoming webhooks and Telegram bots: URL
    validation, message rendering and delivery. The SSRF-guarded transport
@@ -56,6 +56,7 @@ export interface DigestMessage {
   items: DigestItem[];
   footer: string;
   labels: ReportLabels;
+  findings?: FindingsSection;
 }
 
 const SEVERITY_UNICODE: Record<string, string> = { critical: '🔴', high: '🟠', medium: '🟡', low: '🟢' };
@@ -175,7 +176,8 @@ function renderItem(type: ChannelType, st: Style, it: DigestItem, labels: Report
   const out = [`${severityEmoji(type, sev)} ${st.bold(st.esc(labels.severity[sev] ?? sev.toUpperCase()))} · ${link}`];
   const meta = [...(it.cves ?? []).slice(0, 3), ...(typeof it.cvss === 'number' ? [`CVSS ${it.cvss.toFixed(1)}`] : []), it.source]
     .filter(Boolean).map((m) => st.esc(m)).join(' · ');
-  out.push(`      ${st.italic(meta)}`);
+  const exploit = it.exploit?.length ? `${st.bold(st.esc(`⚠ ${it.exploit.join(' · ')}`))} · ` : '';
+  out.push(`      ${exploit}${st.italic(meta)}`);
   if (it.fixes?.length) {
     const fixes = it.fixes.map((f) => {
       const cur = `${f.technology}${f.version ? ` ${f.version}` : ''}`;
@@ -194,8 +196,9 @@ export function renderMessage(type: ChannelType, msg: DigestMessage): { text: st
   const lines: string[] = [st.bold(st.esc(msg.heading))];
 
   /* At-a-glance line: counts per severity and how many hit critical assets. */
-  const counts = severityCounts(msg.items).map(([sev, n]) => `${severityEmoji(type, sev)} ${st.esc(countLabel(msg.labels, sev, n))}`);
-  const critical = msg.items.filter((i) => i.tier === 'high').length;
+  const everything = [...msg.items, ...(msg.findings?.items ?? [])];
+  const counts = severityCounts(everything).map(([sev, n]) => `${severityEmoji(type, sev)} ${st.esc(countLabel(msg.labels, sev, n))}`);
+  const critical = everything.filter((i) => i.tier === 'high').length;
   if (critical && msg.labels.inCritical) counts.push(`🚨 ${st.bold(st.esc(`${critical} ${msg.labels.inCritical}`))}`);
   if (counts.length) lines.push(counts.join('  ·  '));
 
@@ -212,6 +215,15 @@ export function renderMessage(type: ChannelType, msg: DigestMessage): { text: st
       if (i > 0) lines.push('');
       lines.push(...renderItem(type, st, it, msg.labels));
     });
+  }
+  const f = msg.findings;
+  if (f && f.items.length) {
+    lines.push('', `${RULE} 🎯 ${st.bold(st.esc(`${f.heading.toUpperCase()} (${f.items.length + f.more})`))} ${RULE}`);
+    f.items.forEach((it, i) => {
+      if (i > 0) lines.push('');
+      lines.push(...renderItem(type, st, it, msg.labels));
+    });
+    if (f.more > 0) lines.push('', st.italic(st.esc(f.moreLabel)));
   }
   lines.push(...footerLines(type, msg.footer));
   return { text: lines.join('\n') };

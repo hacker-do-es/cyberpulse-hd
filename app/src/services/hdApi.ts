@@ -262,6 +262,9 @@ export interface Channel {
   minAssetCriticality: 'low' | 'medium' | 'high' | null;
   /* Only CVEs confirmed against installed versions (digest channels). */
   verifiedOnly: boolean;
+  /* Digest channels: add the company's own findings; send KEV findings at once. */
+  includeFindings: boolean;
+  urgentKev: boolean;
   /** Custom digest header; null = default. */
   header: string | null;
   /** Custom digest footer; null = default, '' = no footer. */
@@ -296,6 +299,8 @@ export interface ChannelInput {
   includeAssets?: boolean;
   minAssetCriticality?: 'low' | 'medium' | 'high' | null;
   verifiedOnly?: boolean;
+  includeFindings?: boolean;
+  urgentKev?: boolean;
   header?: string | null;
   footer?: string | null;
 }
@@ -635,4 +640,64 @@ export const githubApi = {
   ignore: (assetId: number) => call<{ success: true; fullName: string }>('POST', `/api/github/repositories/${assetId}/ignore`),
   ignored: () => call<{ ignored: Array<{ id: number; fullName: string; createdAt: string | null }> }>('GET', '/api/github/ignored').then((r) => r.ignored),
   restore: (id: number) => call<{ success: true }>('DELETE', `/api/github/ignored/${id}`),
+};
+
+/* ------------------------------------------------------------------ */
+/*  Risk (findings on assets prioritised with KEV / EPSS)              */
+/* ------------------------------------------------------------------ */
+
+export type RiskPriority = 'critical' | 'high' | 'medium' | 'low';
+
+export interface AssetRiskRow {
+  asset: { id: number; name: string; type: string; criticality: 'low' | 'medium' | 'high'; hostname: string | null; ip: string | null; environment: string | null };
+  score: number;
+  priority: RiskPriority;
+  findings: number;
+  kev: number;
+  byPriority: Record<RiskPriority, number>;
+  top: { vulnId: string; technology: string | null; version: string | null; fixedIn: string | null; kev: boolean; epss: number | null; cvss: number | null; score: number } | null;
+}
+
+export interface RiskOverview {
+  summary: { findings: number; assets: number; kev: number; kevAssets: number; byPriority: Record<RiskPriority, number> };
+  intel: { count: number; updatedAt: string | null };
+  refreshing: boolean;
+  assets: AssetRiskRow[];
+}
+
+export interface RiskFinding {
+  id: number;
+  assetId: number;
+  assetName: string;
+  assetCriticality: string;
+  vulnId: string;
+  cveId: string | null;
+  technology: string | null;
+  version: string | null;
+  fixedIn: string | null;
+  sources: string[];
+  severity: string | null;
+  cvss: number | null;
+  kev: boolean;
+  kevDue: string | null;
+  kevRansomware: boolean;
+  epss: number | null;
+  epssPercentile: number | null;
+  score: number;
+  priority: RiskPriority;
+  url: string | null;
+  firstSeenAt: string;
+}
+
+export const riskApi = {
+  overview: () => call<RiskOverview>('GET', '/api/risk'),
+  findings: (q: { assetId?: number; priority?: RiskPriority; kev?: boolean } = {}) => {
+    const p = new URLSearchParams();
+    if (q.assetId) p.set('assetId', String(q.assetId));
+    if (q.priority) p.set('priority', q.priority);
+    if (q.kev) p.set('kev', '1');
+    const qs = p.toString();
+    return call<{ total: number; findings: RiskFinding[] }>('GET', `/api/risk/findings${qs ? `?${qs}` : ''}`);
+  },
+  refresh: () => call<{ started: true }>('POST', '/api/risk/refresh'),
 };

@@ -3,7 +3,8 @@ import { decryptSecret } from '../lib/crypto';
 import { channelRepository, deliveryRepository } from '../repositories/channelRepository';
 import { tenantRepository } from '../repositories/tenantRepository';
 import { AiError } from '../services/ai';
-import { aiSummary, digestEmail, digestText, emptyStats, isVerifiedOnly, selectCandidates, testEmail, testText, withAssets } from '../services/digest';
+import { aiSummary, digestEmail, digestText, emptyStats, findingsSection, isVerifiedOnly, selectCandidates, selectFindings, testEmail, testText, withAssets } from '../services/digest';
+import { findingRepository } from '../repositories/findingRepository';
 import { assetRepository } from '../repositories/assetRepository';
 import { MailError, sendEmail, summarizeReport } from '../services/mail/send';
 import { parseStoredTarget } from '../services/mail/target';
@@ -56,7 +57,12 @@ async function buildAndSend(channel: ChannelRow, tenant: TenantRow, now: Date): 
   const assetLinks = assetRepository.linksByStackItem(tenant.id);
   const stats = emptyStats();
   const selected = await selectCandidates(channel, stack, now, assetLinks, stats);
-  if (selected.length === 0) {
+  /* The company's own findings not sent yet: the riskiest are listed, and
+     every eligible one is marked sent (the rest are counted, not repeated). */
+  const eligible = channel.includeFindings ? selectFindings(channel) : [];
+  const picked = eligible.slice(0, Math.max(1, Math.min(channel.maxItems, 50)));
+  const findings = findingsSection(tenant.language, picked, eligible.length, channel.includeAssets);
+  if (selected.length === 0 && !findings) {
     if (isVerifiedOnly(channel) && stats.matched > 0) {
       return {
         status: 'skipped',
@@ -72,7 +78,7 @@ async function buildAndSend(channel: ChannelRow, tenant: TenantRow, now: Date): 
 
   let summary: string | null = null;
   let aiNote = '';
-  if (channel.useAi) {
+  if (channel.useAi && selected.length) {
     try {
       summary = await aiSummary(tenant.id, tenant.language, selected);
     } catch (err) {
@@ -84,19 +90,21 @@ async function buildAndSend(channel: ChannelRow, tenant: TenantRow, now: Date): 
   let deliveredTo = '';
   try {
     if (channel.type === 'email') {
-      const report = await sendEmail(parseStoredTarget(decryptSecret(channel.webhookUrl)), digestEmail(channel, tenant, items, summary));
+      const report = await sendEmail(parseStoredTarget(decryptSecret(channel.webhookUrl)), digestEmail(channel, tenant, items, summary, findings));
       /* Nobody got it: retry these articles next time. */
-      if (report.sent.length === 0) return { status: 'error', articleCount: items.length, detail: summarizeReport(report) };
+      if (report.sent.length === 0) return { status: 'error', articleCount: items.length + picked.length, detail: summarizeReport(report) };
       deliveredTo = ` to ${summarizeReport(report)}`;
     } else {
-      await deliver(channel.type, decryptSecret(channel.webhookUrl), digestText(channel, tenant, items, summary));
+      await deliver(channel.type, decryptSecret(channel.webhookUrl), digestText(channel, tenant, items, summary, findings));
     }
   } catch (err: any) {
-    return { status: 'error', articleCount: items.length, detail: String(err?.message || err) };
+    return { status: 'error', articleCount: items.length + picked.length, detail: String(err?.message || err) };
   }
 
   channelRepository.markSent(channel.id, items.map((i) => i.id), toSqlUtc(now));
-  return { status: 'sent', articleCount: items.length, detail: `Delivered ${items.length} articles${deliveredTo}${aiNote}` };
+  findingRepository.markSent(channel.id, eligible.map((f) => f.id));
+  const findingNote = eligible.length ? ` and ${picked.length} findings${eligible.length > picked.length ? ` (+${eligible.length - picked.length} counted)` : ''}` : '';
+  return { status: 'sent', articleCount: items.length + picked.length, detail: `Delivered ${items.length} articles${findingNote}${deliveredTo}${aiNote}` };
 }
 
 export async function sendChannelTest(channel: ChannelRow): Promise<void> {

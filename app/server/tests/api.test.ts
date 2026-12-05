@@ -1513,6 +1513,12 @@ describe('inventory agents', () => {
     const { setOsvTransport } = await import('../services/vuln/osv');
     const osvCalls: any[] = [];
     setOsvTransport(async (url: string, init?: RequestInit) => {
+      /* Debian triaged this one as irrelevant for its nginx build. */
+      if (url.includes('/v1/vulns/DEBIAN-CVE-2026-0004')) {
+        return new Response(JSON.stringify({ id: 'DEBIAN-CVE-2026-0004', affected: [
+          { package: { name: 'nginx', ecosystem: 'Debian:13' }, ecosystem_specific: { urgency: 'unimportant' } },
+        ] }), { status: 200 });
+      }
       if (url.includes('/v1/vulns/')) {
         return new Response(JSON.stringify({ id: 'DSA-9999-1', upstream: ['CVE-2026-0003', 'DEBIAN-CVE-2026-0003'] }), { status: 200 });
       }
@@ -1520,7 +1526,7 @@ describe('inventory agents', () => {
       osvCalls.push(body);
       return new Response(JSON.stringify({
         results: body.queries.map((q: any) => ({
-          vulns: q.package.name === 'nginx' ? [{ id: 'DEBIAN-CVE-2026-0001' }, { id: 'DSA-9999-1' }] : [],
+          vulns: q.package.name === 'nginx' ? [{ id: 'DEBIAN-CVE-2026-0001' }, { id: 'DSA-9999-1' }, { id: 'DEBIAN-CVE-2026-0004' }] : [],
         })),
       }), { status: 200 });
     });
@@ -1561,6 +1567,10 @@ describe('inventory agents', () => {
       ins.run('nginx flaw CVE-2026-0003', 'nginx http3', 'TestFeed', 'high', 'VULNERABILITY', new Date().toISOString(), 'https://news.example/agent-nginx-dsa');
       const news2 = (await admin.req('GET', '/api/tech-stack/news')).body.news;
       expect(news2.find((n: any) => n.url === 'https://news.example/agent-nginx-dsa').vuln.status).toBe('affected');
+      /* Debian "unimportant" triage is not a vulnerability of the build. */
+      ins.run('nginx flaw CVE-2026-0004', 'nginx musl only', 'TestFeed', 'high', 'VULNERABILITY', new Date().toISOString(), 'https://news.example/agent-nginx-unimportant');
+      const news3 = (await admin.req('GET', '/api/tech-stack/news')).body.news;
+      expect(news3.find((n: any) => n.url === 'https://news.example/agent-nginx-unimportant').vuln.status).toBe('not_affected');
       /* OSV says this Debian glibc build is not affected (backported fix). */
       expect(news.find((n: any) => n.url === 'https://news.example/agent-glibc').vuln.status).toBe('not_affected');
 
@@ -1975,5 +1985,121 @@ describe('GitHub integration', () => {
     const { setOsvTransport } = await import('../services/vuln/osv');
     setGithubTransport(null);
     setOsvTransport(null);
+  });
+});
+
+describe('risk prioritization (KEV / EPSS)', () => {
+  const root = new Client();
+  const admin = new Client();
+  const member = new Client();
+
+  it('builds findings per asset, ranks them with KEV/EPSS, alerts at once on KEV and adds findings to digests', async () => {
+    const { setIntelTransport } = await import('../services/vuln/intel');
+    const { setCveTransport } = await import('../services/vuln/cveSync');
+    const { runFindingsJob, runIntelJob, runUrgentAlerts } = await import('../useCases/runRiskJobs');
+    const { refreshFindings } = await import('../services/vuln/findings');
+    const { getSqlite } = await import('../db/client');
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    const intelCalls: string[] = [];
+    setCveTransport(async () => new Response('{}', { status: 404 }), 0);
+    setIntelTransport(async (url: string) => {
+      intelCalls.push(url);
+      if (url.includes('cisa.gov')) {
+        const filler = Array.from({ length: 120 }, (_, i) => ({ cveID: `CVE-2020-${10000 + i}`, dateAdded: '2024-01-01', dueDate: '2024-01-22', knownRansomwareCampaignUse: 'Unknown' }));
+        return json({ vulnerabilities: [...filler, { cveID: 'CVE-2026-0001', dateAdded: '2026-12-01', dueDate: '2026-12-22', knownRansomwareCampaignUse: 'Known' }] });
+      }
+      const ids = new URL(url).searchParams.get('cve')!.split(',');
+      return json({ data: ids.filter((id) => id === 'CVE-2026-0002').map((cve) => ({ cve, epss: '0.002000000', percentile: '0.40', date: '2026-12-05' })) });
+    });
+
+    await root.login('root', PW);
+    const t = await root.req('POST', '/api/admin/tenants', { name: 'Riskco', language: 'es', admin: { username: 'riska', password: PW } });
+    expect(t.status).toBe(201);
+    await admin.login('riska', PW);
+    expect((await admin.req('POST', '/api/users', { username: 'riskm', password: PW, role: 'member' })).status).toBe(201);
+    await member.login('riskm', PW);
+    const tenantId = (await admin.req('GET', '/api/auth/me')).body.activeTenant.id;
+
+    const row = (await admin.req('POST', '/api/tech-stack', { technology: 'openssl' })).body.item;
+    const crit = (await admin.req('POST', '/api/assets', { name: 'SRV-CRIT', criticality: 'high', stackItemIds: [row.id] })).body.item;
+    const low = (await admin.req('POST', '/api/assets', { name: 'SRV-LOW', criticality: 'low', stackItemIds: [row.id] })).body.item;
+    const db = getSqlite();
+    const setOsv = db.prepare(`UPDATE stack_item_assets SET package = 'Debian:13|openssl', version = '3.0.11', osv_cves = ?, osv_checked_at = CURRENT_TIMESTAMP WHERE asset_id = ?`);
+    setOsv.run('["CVE-2026-0001","CVE-2026-0002"]', crit.id);
+    setOsv.run('["CVE-2026-0002"]', low.id);
+    const rec = db.prepare(`INSERT OR REPLACE INTO cve_records (cve_id, status, data, fetched_at) VALUES (?, 'ok', ?, datetime('now'))`);
+    rec.run('CVE-2026-0001', JSON.stringify({ cveOrg: { products: [], cvss: 7.5, published: null }, nvd: null }));
+    rec.run('CVE-2026-0002', JSON.stringify({ cveOrg: { products: [], cvss: 9.8, published: null }, nvd: null }));
+
+    const ch = await admin.req('POST', '/api/channels', { name: 'SOC', type: 'rocketchat', webhookUrl: hookUrl, minSeverity: 'low', includeAssets: true, urgentKev: true, schedule: { type: 'interval', intervalHours: 6 } });
+    expect(ch.status).toBe(201);
+    expect(ch.body.channel.includeFindings).toBe(true);
+    expect(ch.body.channel.urgentKev).toBe(true);
+
+    /* Findings first: no KEV data yet, so nothing urgent. */
+    received.length = 0;
+    await runFindingsJob();
+    expect(received).toHaveLength(0);
+    expect(intelCalls.some((u) => u.includes('api.first.org') && u.includes('CVE-2026-0002'))).toBe(true);
+
+    /* The KEV catalog arrives: the exploited finding goes out right away, once. */
+    await runIntelJob();
+    expect(received).toHaveLength(1);
+    const urgent = received[0].body.text.replace(/\\/g, '');
+    expect(urgent).toContain('1 vulnerabilidad explotada activamente en tus activos');
+    expect(urgent).toContain('CVE-2026-0001 · openssl 3.0.11');
+    expect(urgent).toContain('Explotada activamente (CISA KEV)');
+    expect(urgent).toContain('usada en ransomware');
+    expect(urgent).toContain('SRV-CRIT');
+    expect(urgent).not.toContain('CVE-2026-0002');
+    expect(await runUrgentAlerts()).toBe(0);
+    expect(received).toHaveLength(1);
+
+    /* Ranking: the KEV finding on the critical asset first. */
+    const risk = await admin.req('GET', '/api/risk');
+    expect(risk.status).toBe(200);
+    expect(risk.body.summary).toMatchObject({ findings: 3, assets: 2, kev: 1, kevAssets: 1 });
+    expect(risk.body.intel.count).toBe(121);
+    expect(risk.body.assets.map((a: any) => a.asset.name)).toEqual(['SRV-CRIT', 'SRV-LOW']);
+    expect(risk.body.assets[0]).toMatchObject({ priority: 'critical', score: 75, findings: 2, kev: 1 });
+    expect(risk.body.assets[0].top.vulnId).toBe('CVE-2026-0001');
+    expect(risk.body.assets[1].priority).toBe('low');
+    const kevOnly = await admin.req('GET', '/api/risk/findings?kev=1');
+    expect(kevOnly.body.findings).toHaveLength(1);
+    expect(kevOnly.body.findings[0]).toMatchObject({ vulnId: 'CVE-2026-0001', kev: true, kevDue: '2026-12-22', kevRansomware: true, sources: ['osv'], assetName: 'SRV-CRIT' });
+    const lowList = await admin.req('GET', `/api/risk/findings?assetId=${low.id}`);
+    expect(lowList.body.findings.map((f: any) => [f.vulnId, f.epss, f.priority])).toEqual([['CVE-2026-0002', 0.002, 'low']]);
+
+    /* The scheduled digest adds the findings not sent yet (not the urgent one). */
+    received.length = 0;
+    const run = await admin.req('POST', `/api/channels/${ch.body.channel.id}/run`);
+    expect(run.body.status).toBe('sent');
+    expect(run.body.articleCount).toBe(2);
+    const digest = received[0].body.text.replace(/\\/g, '');
+    expect(digest).toContain('VULNERABILIDADES EN TUS ACTIVOS (2)');
+    expect(digest).toContain('CVE-2026-0002 · openssl 3.0.11');
+    expect(digest).not.toContain('CVE-2026-0001');
+    expect(digest).not.toContain('EPSS');
+    const again = await admin.req('POST', `/api/channels/${ch.body.channel.id}/run`);
+    expect(again.body.status).toBe('skipped');
+
+    /* A patched package resolves its finding. */
+    setOsv.run('[]', low.id);
+    await refreshFindings(tenantId);
+    expect((await admin.req('GET', '/api/risk')).body.summary.findings).toBe(2);
+    expect(db.prepare(`SELECT resolved_at FROM asset_findings WHERE asset_id = ?`).get(low.id)).toMatchObject({ resolved_at: expect.any(String) });
+
+    /* Members read, cannot trigger a refresh; other companies see nothing. */
+    expect((await member.req('GET', '/api/risk')).status).toBe(200);
+    expect((await member.req('POST', '/api/risk/refresh')).status).toBe(403);
+    expect((await admin.req('POST', '/api/risk/refresh')).status).toBe(202);
+    const other = new Client();
+    await root.req('POST', '/api/admin/tenants', { name: 'Otherrisk', language: 'en', admin: { username: 'oriska', password: PW } });
+    await other.login('oriska', PW);
+    expect((await other.req('GET', '/api/risk')).body.summary.findings).toBe(0);
+    expect((await other.req('GET', `/api/risk/findings?assetId=${crit.id}`)).body.findings).toHaveLength(0);
+
+    setIntelTransport(null);
+    setCveTransport(null);
   });
 });

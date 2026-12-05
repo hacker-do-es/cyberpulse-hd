@@ -10,6 +10,7 @@ import { stackController } from '../controllers/stackController';
 import { assetController } from '../controllers/assetController';
 import { inventoryController } from '../controllers/inventoryController';
 import { githubController } from '../controllers/githubController';
+import { riskController } from '../controllers/riskController';
 import { tenantSettingsController } from '../controllers/tenantSettingsController';
 import { userController } from '../controllers/userController';
 import { platformUserController } from '../controllers/platformUserController';
@@ -98,6 +99,11 @@ export function apiRouter(appVersion: string): express.Router {
   api.delete('/inventory/tokens/:id', ...tenantCan('agents.tokens'), writeLimiter, handle(inventoryController.revokeToken));
 
   /* GitHub: connections (admins), sync and what it found. */
+  /* Risk: findings on assets prioritised with KEV/EPSS. */
+  api.get('/risk', ...tenantCan('inventory.read'), handle(riskController.overview));
+  api.get('/risk/findings', ...tenantCan('inventory.read'), handle(riskController.findings));
+  api.post('/risk/refresh', ...tenantCan('inventory.write'), writeLimiter, handle(riskController.refresh));
+
   api.get('/github/connections', ...tenantCan('inventory.read'), handle(githubController.list));
   api.post('/github/connections', ...tenantCan('integrations.github'), writeLimiter, handle(githubController.create));
   api.put('/github/connections/:id', ...tenantCan('integrations.github'), writeLimiter, handle(githubController.update));

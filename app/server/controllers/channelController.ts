@@ -87,6 +87,8 @@ function channelOut(row: ChannelRow) {
     includeAssets: row.type === 'linkedin' ? false : row.includeAssets,
     minAssetCriticality: row.type === 'linkedin' ? null : row.minAssetCriticality,
     verifiedOnly: row.type === 'linkedin' ? false : row.verifiedOnly,
+    includeFindings: row.type === 'linkedin' ? false : row.includeFindings,
+    urgentKev: row.type === 'linkedin' ? false : row.urgentKev,
     header: row.headerText,
     footer: row.footerText,
     headerHtml: row.headerHtml,
@@ -222,6 +224,12 @@ function parseChannelInput(body: any, existing?: ChannelRow, userId?: number): O
     minAssetCriticality,
     verifiedOnly: type === 'linkedin' ? false
       : body?.verifiedOnly === undefined ? (existing ? existing.verifiedOnly : true) : body.verifiedOnly === true,
+    /* New digest channels include the company's own findings by default;
+       urgent KEV alerts are opt-in. */
+    includeFindings: type === 'linkedin' ? false
+      : body?.includeFindings === undefined ? (existing ? existing.includeFindings : true) : body.includeFindings === true,
+    urgentKev: type === 'linkedin' ? false
+      : body?.urgentKev === undefined ? (existing ? existing.urgentKev : false) : body.urgentKev === true,
     scheduleType: schedule.type,
     intervalHours: schedule.intervalHours,
     timeOfDay: schedule.timeOfDay,

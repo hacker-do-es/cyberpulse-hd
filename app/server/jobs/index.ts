@@ -10,6 +10,7 @@ import { runCveJob } from '../services/vuln/cveSync';
 import { cveRepository } from '../repositories/cveRepository';
 import { runOsvJob } from '../services/vuln/osv';
 import { syncAllGithub } from '../useCases/syncGithub';
+import { runFindingsJob, runIntelJob } from '../useCases/runRiskJobs';
 
 /* ------------------------------------------------------------------ */
 /*  Scrape                                                             */
@@ -117,6 +118,15 @@ export function startJobs(): void {
   cron.schedule('40 3 * * *', () => {
     syncAllGithub().catch((err) => console.error('[GITHUB] daily sync failed:', err));
   });
+
+  /* Risk: findings on assets every hour (then urgent KEV alerts), KEV and
+     EPSS once a day (CISA and FIRST publish daily). First passes after the
+     CVE job has started. */
+  const findingsJob = () => runFindingsJob().catch((err) => console.error('[RISK] findings job failed:', err));
+  const intelJob = () => runIntelJob().catch((err) => console.error('[RISK] intel job failed:', err));
+  setTimeout(() => void findingsJob().then(intelJob), 150_000).unref();
+  cron.schedule('25 * * * *', findingsJob);
+  cron.schedule('10 6 * * *', intelJob);
 
   cron.schedule('* * * * *', () => {
     schedulerTick().catch((err) => console.error('[SCHEDULER] tick failed:', err));
