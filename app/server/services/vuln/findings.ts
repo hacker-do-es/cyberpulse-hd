@@ -173,7 +173,7 @@ export function refreshFindingsSoon(tenantId: number): void {
     refreshFindings(tenantId)
       .then((r) => { if (r.added || r.resolved) console.log(`[FINDINGS] company ${tenantId}: +${r.added} -${r.resolved} after an agent report`); })
       .catch((err) => console.error(`[FINDINGS] refresh of company ${tenantId} failed:`, err));
-  }, refreshSoonMs));
+  }, refreshSoonMs).unref());
 }
 
 export async function refreshFindings(tenantId: number, now = new Date()): Promise<{ open: number; added: number; resolved: number }> {

@@ -2250,6 +2250,54 @@ describe('risk prioritization (KEV / EPSS)', () => {
   });
 });
 
+describe('findings follow hand edits', () => {
+  const root = new Client();
+  const admin = new Client();
+
+  it('recomputes the findings a moment after a stack or asset edit, without the hourly pass', async () => {
+    const { setCveTransport } = await import('../services/vuln/cveSync');
+    const { setRefreshSoonDelay } = await import('../services/vuln/findings');
+    const { getSqlite } = await import('../db/client');
+    setCveTransport(async () => new Response('{}', { status: 404 }), 0);
+    setRefreshSoonDelay(50);
+    try {
+      await root.login('root', PW);
+      expect((await root.req('POST', '/api/admin/tenants', { name: 'Editco', language: 'en', admin: { username: 'edita', password: PW } })).status).toBe(201);
+      await admin.login('edita', PW);
+      const row = (await admin.req('POST', '/api/tech-stack', { technology: 'openssl' })).body.item;
+      const srv = (await admin.req('POST', '/api/assets', { name: 'SRV-EDIT', stackItemIds: [row.id] })).body.item;
+      const db = getSqlite();
+      db.prepare(`INSERT OR REPLACE INTO cve_records (cve_id, status, data, fetched_at) VALUES ('CVE-2026-7001', 'ok', ?, datetime('now'))`)
+        .run(JSON.stringify({ cveOrg: { products: [], cvss: 9.8, published: null }, nvd: null }));
+      const setOsv = db.prepare(`UPDATE stack_item_assets SET package = 'Debian:13|openssl', version = '3.0.11', osv_cves = ?, osv_checked_at = CURRENT_TIMESTAMP WHERE asset_id = ?`);
+      const open = async () => (await admin.req('GET', '/api/risk/findings')).body.findings.length;
+      const waitFor = async (n: number) => {
+        for (let i = 0; i < 50 && (await open()) !== n; i++) await new Promise((res) => setTimeout(res, 100));
+        return open();
+      };
+
+      /* A new stack row by hand: the findings are recomputed on their own
+         and pick up what changed meanwhile. */
+      setOsv.run('["CVE-2026-7001"]', srv.id);
+      expect((await admin.req('POST', '/api/tech-stack', { technology: 'nginx' })).status).toBe(201);
+      expect(await waitFor(1)).toBe(1);
+
+      /* A failed edit changes nothing and recomputes nothing. */
+      setOsv.run('[]', srv.id);
+      expect((await admin.req('PUT', `/api/tech-stack/999999`, { technology: 'x' })).status).toBe(404);
+      await new Promise((res) => setTimeout(res, 300));
+      expect(await open()).toBe(1);
+
+      /* An asset edit: the patched package resolves it. */
+      expect((await admin.req('PUT', `/api/assets/${srv.id}`, { name: 'SRV-EDIT', criticality: 'high' })).status).toBe(200);
+      expect(await waitFor(0)).toBe(0);
+    } finally {
+      setRefreshSoonDelay(5_000);
+      setCveTransport(null);
+    }
+  });
+});
+
 describe('remediation workflow and SLA', () => {
   const root = new Client();
   const admin = new Client();

@@ -15,7 +15,8 @@ import { riskController } from '../controllers/riskController';
 import { tenantSettingsController } from '../controllers/tenantSettingsController';
 import { userController } from '../controllers/userController';
 import { platformUserController } from '../controllers/platformUserController';
-import { handle } from '../lib/http';
+import { handle, tenantOf } from '../lib/http';
+import { refreshFindingsSoon } from '../services/vuln/findings';
 import { CSV_MAX_BYTES } from '../services/csv';
 import { requireAuth, requirePermission, tenantCan } from './middlewares/auth';
 import { auditTrail } from './middlewares/audit';
@@ -25,6 +26,20 @@ import { loginLimiter, requireMcpKey, sendLimiter, writeLimiter } from './middle
 
 /* Every HTTP endpoint, with its guards. Controllers hold no routing logic and
    routes hold no business logic. */
+
+
+/* Inventory edits by hand (stack rows, assets, CSV imports, merges) change
+   what the findings are made of: once the change is saved, the company's
+   findings are recomputed in a few seconds instead of at the hourly pass.
+   Dry runs change nothing. */
+const refreshAfterEdit: express.RequestHandler = (req, res, next) => {
+  if (req.query.dryRun !== 'true') {
+    res.on('finish', () => {
+      if (res.statusCode < 400 && req.auth?.tenantId) refreshFindingsSoon(tenantOf(req));
+    });
+  }
+  next();
+};
 
 export function apiRouter(appVersion: string): express.Router {
   const api = express.Router();
@@ -75,11 +90,11 @@ export function apiRouter(appVersion: string): express.Router {
   api.get('/tech-stack/news/all', requirePermission('platform.switchTenant'), handle(stackController.newsAll));
   api.get('/tech-stack/export.csv', ...tenantCan('inventory.read'), handle(stackController.exportCsv));
   api.get('/tech-stack/template.csv', handle(stackController.template));
-  api.post('/tech-stack', ...tenantCan('inventory.write'), writeLimiter, handle(stackController.create));
-  api.post('/tech-stack/import', ...tenantCan('inventory.write'), writeLimiter,
+  api.post('/tech-stack', ...tenantCan('inventory.write'), writeLimiter, refreshAfterEdit, handle(stackController.create));
+  api.post('/tech-stack/import', ...tenantCan('inventory.write'), writeLimiter, refreshAfterEdit,
     express.text({ type: 'text/csv', limit: CSV_MAX_BYTES + 1024, inflate: false }), handle(stackController.import));
-  api.put('/tech-stack/:id', ...tenantCan('inventory.write'), writeLimiter, handle(stackController.update));
-  api.delete('/tech-stack/:id', ...tenantCan('inventory.write'), writeLimiter, handle(stackController.remove));
+  api.put('/tech-stack/:id', ...tenantCan('inventory.write'), writeLimiter, refreshAfterEdit, handle(stackController.update));
+  api.delete('/tech-stack/:id', ...tenantCan('inventory.write'), writeLimiter, refreshAfterEdit, handle(stackController.remove));
 
   /* Company: assets (what runs the stack) */
   api.get('/assets', ...tenantCan('inventory.read'), handle(assetController.list));
@@ -93,13 +108,13 @@ export function apiRouter(appVersion: string): express.Router {
   api.delete('/external/domains/:id', ...tenantCan('inventory.write'), writeLimiter, handle(externalController.remove));
   api.get('/assets/sbom', ...tenantCan('inventory.read'), sendLimiter, handle((req, res) => assetController.companySbom(req, res, appVersion)));
   api.get('/assets/:id/sbom', ...tenantCan('inventory.read'), sendLimiter, handle((req, res) => assetController.sbom(req, res, appVersion)));
-  api.post('/assets/import', ...tenantCan('inventory.write'), writeLimiter,
+  api.post('/assets/import', ...tenantCan('inventory.write'), writeLimiter, refreshAfterEdit,
     express.text({ type: 'text/csv', limit: CSV_MAX_BYTES + 1024, inflate: false }), handle(assetController.import));
-  api.post('/assets', ...tenantCan('inventory.write'), writeLimiter, handle(assetController.create));
-  api.put('/assets/:id', ...tenantCan('inventory.write'), writeLimiter, handle(assetController.update));
+  api.post('/assets', ...tenantCan('inventory.write'), writeLimiter, refreshAfterEdit, handle(assetController.create));
+  api.put('/assets/:id', ...tenantCan('inventory.write'), writeLimiter, refreshAfterEdit, handle(assetController.update));
   api.get('/assets/duplicates', ...tenantCan('inventory.read'), handle(assetController.duplicates));
-  api.post('/assets/merge', ...tenantCan('inventory.write'), writeLimiter, handle(assetController.merge));
-  api.delete('/assets/:id', ...tenantCan('inventory.write'), writeLimiter, handle(assetController.remove));
+  api.post('/assets/merge', ...tenantCan('inventory.write'), writeLimiter, refreshAfterEdit, handle(assetController.merge));
+  api.delete('/assets/:id', ...tenantCan('inventory.write'), writeLimiter, refreshAfterEdit, handle(assetController.remove));
   api.post('/assets/:id/retire', ...tenantCan('inventory.write'), writeLimiter, handle(assetController.retire));
   api.post('/assets/:id/reactivate', ...tenantCan('inventory.write'), writeLimiter, handle(assetController.reactivate));
 

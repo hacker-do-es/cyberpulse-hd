@@ -8,6 +8,7 @@ import { analyzeRepository, isRelevantPath, type Ecosystem, type RepoFindings } 
 import { CATALOG } from '../services/inventory/catalog';
 import { mapImageRef } from '../services/inventory/report';
 import { runOsvJob } from '../services/vuln/osv';
+import { refreshFindingsSoon } from '../services/vuln/findings';
 
 /* Reads every repository a GitHub connection can see and keeps one asset
    per repository (type 'repository') up to date: its direct dependencies,
@@ -413,8 +414,11 @@ export async function syncGithubConnection(id: number): Promise<SyncSummary | nu
     const error = notes.length ? notes.join('; ').slice(0, 500) : null;
     githubRepository.saveSync(id, { status, lastError: error, repoCount: repos.length });
     pruneRepositories(conn.tenantId);
-    /* Exact dependency versions are checked against OSV in the background. */
-    setImmediate(() => void runOsvJob());
+    /* Exact dependency versions are checked against OSV in the background,
+       then the company's findings are recomputed (new Dependabot alerts and
+       fixed dependencies show within a minute). */
+    const tenantId = conn.tenantId;
+    setImmediate(() => void runOsvJob().then(() => refreshFindingsSoon(tenantId)));
     return {
       status,
       repos: repos.length,
