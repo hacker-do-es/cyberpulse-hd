@@ -61,6 +61,22 @@ function windowsInstall(origin: string, token: string): string {
   ].join('\n');
 }
 
+/* A newer agent over an installed one: the config (and its token) stays. */
+function linuxUpdate(origin: string): string {
+  return [
+    `curl -fsSLo cyberpulse-agent.sh ${origin}/api/inventory/agent/linux`,
+    'sudo install -m 0755 -o root -g root cyberpulse-agent.sh /usr/local/sbin/cyberpulse-agent',
+    'sudo cyberpulse-agent run',
+  ].join('\n');
+}
+
+function windowsUpdate(origin: string): string {
+  return [
+    `Invoke-WebRequest ${origin}/api/inventory/agent/windows -OutFile cyberpulse-agent.ps1`,
+    'powershell -ExecutionPolicy Bypass -File .\\cyberpulse-agent.ps1 -Update',
+  ].join('\n');
+}
+
 function Instructions({ token }: { token: string }) {
   useI18n();
   const origin = window.location.origin;
@@ -97,16 +113,21 @@ function Instructions({ token }: { token: string }) {
             <li>{tr('Review what would be sent, without sending: bash cyberpulse-agent.sh print')}</li>
             <li>{tr('Remove: sudo cyberpulse-agent uninstall')}</li>
           </ul>
+          <p className="pt-1">{tr('Update an installed agent (no new token needed: the one installed is kept):')}</p>
+          <CodeBlock code={linuxUpdate(origin)} />
         </div>
       ) : (
         <div className="space-y-2 text-sm text-text-secondary">
           <p>{tr('Windows 10/11 and Windows Server. In PowerShell opened as Administrator:')}</p>
           <CodeBlock code={windowsInstall(origin, token)} />
           <ul className="list-disc pl-5 text-xs text-text-tertiary space-y-1">
-            <li>{tr('Creates the daily scheduled task "CyberPulse inventory agent" running as SYSTEM; the first report is sent right away.')}</li>
+            <li>{tr('Creates the scheduled task "CyberPulse inventory agent" running as SYSTEM, daily and 15 minutes after signing in; the first report is sent right away.')}</li>
+            <li>{tr('With Docker Desktop running, every running container becomes its own asset (linked to the computer) with its image application and, for Linux containers, the packages inside. Add -NoContainerPackages to report only the image.')}</li>
             <li>{tr('Review what would be sent, without sending: .\\cyberpulse-agent.ps1 -Print')}</li>
             <li>{tr('Remove: .\\cyberpulse-agent.ps1 -Uninstall')}</li>
           </ul>
+          <p className="pt-1">{tr('Update an installed agent, in PowerShell as Administrator (no new token needed: the one installed is kept):')}</p>
+          <CodeBlock code={windowsUpdate(origin)} />
         </div>
       )}
 

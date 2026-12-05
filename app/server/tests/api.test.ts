@@ -1784,6 +1784,21 @@ describe('retired assets', () => {
       const logs = (await root.req('GET', '/api/admin/logs?limit=200')).body;
       expect(JSON.stringify(logs)).toContain('asset.retire');
 
+      /* A Windows computer with Docker Desktop (agent 1.1.0) reports its
+         Linux containers the same way. */
+      const win = [
+        'agent\t1.1.0', 'host\tLENOVO01', `machine\t${'9'.repeat(64)}`, 'type\tlaptop',
+        'winos\tMicrosoft Windows 11 Pro\t10.0.26200.7171', 'app\tDocker Desktop\t4.52.0\tDocker Inc.',
+        'docker\tok', ...container('redis'),
+      ].join('\n');
+      expect(await post(win)).toMatchObject({ ok: true, asset: 'LENOVO01', containers: 1 });
+      expect((await assetsNow())['redis (LENOVO01)']).toMatchObject({ type: 'container', osName: 'Alpine Linux v3.21', parentAssetId: (await assetsNow())['LENOVO01'].id });
+      /* Docker Desktop closed: no "docker ok", the container is not counted as gone. */
+      const winClosed = win.split('\n').filter((l) => !/^(docker|container|cos|cpkg)\t/.test(l)).join('\n');
+      expect((await post(winClosed)).containersRetired).toBe(0);
+      expect((await post(winClosed)).containersRetired).toBe(0);
+      expect((await assetsNow())['redis (LENOVO01)'].retiredAt).toBeUndefined();
+
       /* Reactivating by hand: only that asset. */
       expect((await admin.req('POST', `/api/assets/${host.id}/reactivate`)).status).toBe(200);
       expect((await admin.req('POST', `/api/assets/${host.id}/reactivate`)).status).toBe(409);

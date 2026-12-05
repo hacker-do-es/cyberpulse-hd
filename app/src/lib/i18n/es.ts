@@ -982,7 +982,6 @@ export const ES: Record<string, string> = {
   'Review what would be sent, without sending: bash cyberpulse-agent.sh print': 'Revisa lo que se enviaría, sin enviar nada: bash cyberpulse-agent.sh print',
   'Remove: sudo cyberpulse-agent uninstall': 'Desinstalar: sudo cyberpulse-agent uninstall',
   'Windows 10/11 and Windows Server. In PowerShell opened as Administrator:': 'Windows 10/11 y Windows Server. En PowerShell abierto como Administrador:',
-  'Creates the daily scheduled task "CyberPulse inventory agent" running as SYSTEM; the first report is sent right away.': 'Crea la tarea programada diaria "CyberPulse inventory agent" que corre como SYSTEM; el primer reporte se envía en el momento.',
   'Review what would be sent, without sending: .\\cyberpulse-agent.ps1 -Print': 'Revisa lo que se enviaría, sin enviar nada: .\\cyberpulse-agent.ps1 -Print',
   'Remove: .\\cyberpulse-agent.ps1 -Uninstall': 'Desinstalar: .\\cyberpulse-agent.ps1 -Uninstall',
   'What the agent sends': 'Qué envía el agente',
@@ -1300,6 +1299,11 @@ export const ES: Record<string, string> = {
   'The asset is already retired': 'El activo ya está dado de baja',
   'Say why the asset is retired': 'Indica por qué se da de baja el activo',
   'The asset is not retired': 'El activo no está dado de baja',
+  /* Agent updates and Windows containers */
+  'Update an installed agent (no new token needed: the one installed is kept):': 'Actualizar un agente ya instalado (no hace falta un token nuevo: se conserva el instalado):',
+  'Update an installed agent, in PowerShell as Administrator (no new token needed: the one installed is kept):': 'Actualizar un agente ya instalado, en PowerShell como Administrador (no hace falta un token nuevo: se conserva el instalado):',
+  'Creates the scheduled task "CyberPulse inventory agent" running as SYSTEM, daily and 15 minutes after signing in; the first report is sent right away.': 'Crea la tarea programada "CyberPulse inventory agent", que se ejecuta como SYSTEM a diario y 15 minutos después de iniciar sesión; el primer reporte se envía en el momento.',
+  'With Docker Desktop running, every running container becomes its own asset (linked to the computer) with its image application and, for Linux containers, the packages inside. Add -NoContainerPackages to report only the image.': 'Con Docker Desktop en marcha, cada contenedor en ejecución pasa a ser un activo propio (vinculado al equipo) con la aplicación de su imagen y, en los contenedores Linux, los paquetes que contiene. Añade -NoContainerPackages para informar solo la imagen.',
 };
 
 /* Server messages with values in them. */
