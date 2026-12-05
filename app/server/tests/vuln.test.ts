@@ -196,10 +196,15 @@ describe('distro fix state from OSV', () => {
         affected: [{ package: { ecosystem: 'Debian:13', name: 'glibc' }, ecosystem_specific: { urgency: 'high' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }] }] }],
       },
       /* An Ubuntu advisory (USN) names the same CVE: an update exists. */
-      'USN-9999-1': { upstream: ['CVE-2026-5004'] },
+      'USN-9999-1': { upstream: ['CVE-2026-5004', 'CVE-2026-5005'] },
       'UBUNTU-CVE-2026-5004': {
         severity: [{ type: 'Ubuntu', score: 'high' }],
         affected: [{ package: { ecosystem: 'Ubuntu:24.04:LTS', name: 'openssl' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }] }] }],
+      },
+      /* Named by the advisory too, and the record knows the fixed build. */
+      'UBUNTU-CVE-2026-5005': {
+        severity: [{ type: 'Ubuntu', score: 'medium' }],
+        affected: [{ package: { ecosystem: 'Ubuntu:24.04:LTS', name: 'openssl' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed: '3.0.13-0ubuntu3.20' }] }] }],
       },
     };
     setOsvTransport(async (url: string, init?: RequestInit) => {
@@ -212,7 +217,7 @@ describe('distro fix state from OSV', () => {
       return new Response(JSON.stringify({
         results: body.queries.map((q: any) => ({
           vulns: q.package.name === 'openssl'
-            ? [{ id: 'UBUNTU-CVE-2026-5001' }, { id: 'UBUNTU-CVE-2026-5002' }, { id: 'UBUNTU-CVE-2026-5004' }, { id: 'USN-9999-1' }]
+            ? [{ id: 'UBUNTU-CVE-2026-5001' }, { id: 'UBUNTU-CVE-2026-5002' }, { id: 'UBUNTU-CVE-2026-5004' }, { id: 'UBUNTU-CVE-2026-5005' }, { id: 'USN-9999-1' }]
             : [{ id: 'DEBIAN-CVE-2026-5003' }],
         })),
       }), { status: 200 });
@@ -222,10 +227,11 @@ describe('distro fix state from OSV', () => {
         { ecosystem: 'Ubuntu:24.04:LTS', name: 'openssl', version: '3.0.13-0ubuntu3.18' },
         { ecosystem: 'Debian:13', name: 'glibc', version: '2.41-12' },
       ]);
-      expect(ssl.cves).toEqual(['CVE-2026-5001', 'CVE-2026-5002', 'CVE-2026-5004']);
+      expect(ssl.cves).toEqual(['CVE-2026-5001', 'CVE-2026-5002', 'CVE-2026-5004', 'CVE-2026-5005']);
       expect(ssl.detail).toEqual({
         'CVE-2026-5001': { fix: '3.0.13-0ubuntu3.19', prio: 'medium' },
         'CVE-2026-5002': { fix: null, prio: 'low' },
+        'CVE-2026-5005': { fix: '3.0.13-0ubuntu3.20', prio: 'medium' },
       });
       expect(libc).toEqual({ cves: ['CVE-2026-5003'], detail: { 'CVE-2026-5003': { fix: null, prio: 'high' } } });
     } finally {

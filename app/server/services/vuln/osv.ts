@@ -228,7 +228,7 @@ export async function osvCvesFor(pkgs: Array<{ ecosystem: string; name: string; 
     const resolved = await resolveAdvisories(Array.from(new Set(advisories.flatMap((a) => Array.from(a)))));
     advisories.forEach((set, idx) => set.forEach((id) => (resolved.get(id) ?? []).forEach((c) => acc[idx].add(c))));
     /* CVEs known from something other than a distro record (GHSA, USN,
-       DSA…): their fix state is not the distro tracker's to tell. */
+       DSA…): the distro tracker cannot say "no fix" for them. */
     const nonDistro = acc.map((s) => new Set(s));
     const triage = await triageAll(Array.from(new Set(distro.flatMap((d) => Array.from(d)))));
     const details: Array<Record<string, OsvCveDetail>> = chunk.map(() => ({}));
@@ -242,10 +242,13 @@ export async function osvCvesFor(pkgs: Array<{ ecosystem: string; name: string; 
     }));
     out.push(...acc.map((s, idx) => {
       const cves = Array.from(s).sort();
-      /* A CVE also reported by a non-distro advisory keeps no detail
-         (unknown fix state: treated as fixable). */
+      /* A CVE also named by an advisory (DSA, USN…) has a fix somewhere:
+         the distro record's fixed build is kept, but never a "no fix". */
       const detail: Record<string, OsvCveDetail> = {};
-      for (const c of cves) if (details[idx][c] && !nonDistro[idx].has(c)) detail[c] = details[idx][c];
+      for (const c of cves) {
+        const d = details[idx][c];
+        if (d && (d.fix || !nonDistro[idx].has(c))) detail[c] = d;
+      }
       return { cves, detail };
     }));
     queries = [];
