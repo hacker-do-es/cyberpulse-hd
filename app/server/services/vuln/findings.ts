@@ -156,6 +156,26 @@ export async function collectFindings(tenantId: number): Promise<Collected> {
   return { drafts, unsettled, retired };
 }
 
+/* A refresh of one company soon, coalescing bursts (every host of a fleet
+   reporting at 9:00 makes one refresh, not one per host). */
+let refreshSoonMs = 5_000;
+const soon = new Map<number, ReturnType<typeof setTimeout>>();
+
+/* Tests shorten the wait. */
+export function setRefreshSoonDelay(ms: number): void {
+  refreshSoonMs = ms;
+}
+
+export function refreshFindingsSoon(tenantId: number): void {
+  if (soon.has(tenantId)) return;
+  soon.set(tenantId, setTimeout(() => {
+    soon.delete(tenantId);
+    refreshFindings(tenantId)
+      .then((r) => { if (r.added || r.resolved) console.log(`[FINDINGS] company ${tenantId}: +${r.added} -${r.resolved} after an agent report`); })
+      .catch((err) => console.error(`[FINDINGS] refresh of company ${tenantId} failed:`, err));
+  }, refreshSoonMs));
+}
+
 export async function refreshFindings(tenantId: number, now = new Date()): Promise<{ open: number; added: number; resolved: number }> {
   const { drafts, unsettled, retired } = await collectFindings(tenantId);
   const r = findingRepository.apply(tenantId, drafts, toSqlUtc(now), unsettled, retired);

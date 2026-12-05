@@ -8,6 +8,7 @@ import { audit } from '../services/logs/logStore';
 import { ReportError } from '../services/inventory/report';
 import { toSqlUtc } from '../services/schedule';
 import { runOsvJob } from '../services/vuln/osv';
+import { refreshFindingsSoon } from '../services/vuln/findings';
 import { hashToken, ingestInventoryReport } from '../useCases/ingestInventoryReport';
 
 const TOKEN_RE = /^cpi_[A-Za-z0-9_-]{40,60}$/;
@@ -62,8 +63,11 @@ export const inventoryController = {
       ip: req.ip ?? null,
     });
     res.json({ ok: true, asset: result.assetName, created: result.created, technologies: result.technologies, removed: result.removed, containers: result.containers, containersRetired: result.containersRetired, reactivated: result.reactivated });
-    /* Distro packages are checked against OSV in the background. */
-    setImmediate(() => void runOsvJob());
+    /* Distro packages are checked against OSV in the background, then the
+       company's findings are recomputed: what was just updated shows as
+       resolved within a minute, not at the next hourly pass. */
+    const tenantId = row.tenantId;
+    setImmediate(() => void runOsvJob().then(() => refreshFindingsSoon(tenantId)));
   },
 
   script(req: express.Request, res: express.Response) {

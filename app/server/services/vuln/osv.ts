@@ -196,28 +196,31 @@ export async function refreshOsv(assetId?: number): Promise<number> {
   return links.length;
 }
 
-let running = false;
+let current: Promise<void> | null = null;
 let again = false;
 
 /* One check at a time; a request while one runs schedules one more pass
-   (which covers whatever arrived meanwhile). */
-export async function runOsvJob(assetId?: number): Promise<void> {
-  if (running) {
+   (which covers whatever arrived meanwhile). The promise settles when the
+   packages known at the time of the call have been checked. */
+export function runOsvJob(assetId?: number): Promise<void> {
+  if (current) {
     again = true;
-    return;
+    return current;
   }
-  running = true;
-  try {
-    let target = assetId;
-    do {
-      again = false;
-      const n = await refreshOsv(target);
-      if (n) console.log(`[OSV] checked ${n} package(s)`);
-      target = undefined;
-    } while (again);
-  } catch (err) {
-    console.error('[OSV] check failed:', err);
-  } finally {
-    running = false;
-  }
+  current = (async () => {
+    try {
+      let target = assetId;
+      do {
+        again = false;
+        const n = await refreshOsv(target);
+        if (n) console.log(`[OSV] checked ${n} package(s)`);
+        target = undefined;
+      } while (again);
+    } catch (err) {
+      console.error('[OSV] check failed:', err);
+    } finally {
+      current = null;
+    }
+  })();
+  return current;
 }

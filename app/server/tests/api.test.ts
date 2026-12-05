@@ -1694,7 +1694,8 @@ describe('retired assets', () => {
   it('retires a container gone from two reports, and any asset by hand; findings resolve with the reason and reopen on return', async () => {
     const { setOsvTransport, runOsvJob } = await import('../services/vuln/osv');
     const { setCveTransport } = await import('../services/vuln/cveSync');
-    const { refreshFindings } = await import('../services/vuln/findings');
+    const { refreshFindings, setRefreshSoonDelay } = await import('../services/vuln/findings');
+    setRefreshSoonDelay(50);
     setCveTransport(async () => new Response('{}', { status: 404 }), 0);
     setOsvTransport(async (url: string, init?: RequestInit) => {
       if (url.includes('/v1/vulns/')) return new Response('{}', { status: 404 });
@@ -1725,7 +1726,11 @@ describe('retired assets', () => {
         await new Promise((res) => setTimeout(res, 20));
       }
       expect(pending()).toBe(0);
-      await refreshFindings(tenantId);
+      /* No manual refresh: the report itself recomputes the findings a few
+         seconds after the OSV check. */
+      const listed = async () => (await admin.req('GET', '/api/risk/findings')).body.findings.length;
+      for (let i = 0; i < 60 && (await listed()) < 2; i++) await new Promise((res) => setTimeout(res, 200));
+      expect(await listed()).toBe(2);
       /* Resolved findings are not listed: read them from the table. */
       const byAsset = async () => Object.fromEntries(getSqlite().prepare(
         `SELECT f.id, f.resolved_at AS resolvedAt, a.name FROM asset_findings f JOIN assets a ON a.id = f.asset_id WHERE f.tenant_id = ?`,
@@ -1807,6 +1812,7 @@ describe('retired assets', () => {
       expect(a['web (dev01)'].retiredAt).toBeTruthy();
     } finally {
       setOsvTransport(null);
+      setRefreshSoonDelay(5_000);
     }
   });
 });
