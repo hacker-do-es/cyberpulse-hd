@@ -19,6 +19,7 @@ import { handle, tenantOf } from '../lib/http';
 import { refreshFindingsSoon } from '../services/vuln/findings';
 import { CSV_MAX_BYTES } from '../services/csv';
 import { requireAuth, requirePermission, tenantCan } from './middlewares/auth';
+import { requireFeature } from '../services/plan';
 import { auditTrail } from './middlewares/audit';
 import { logsController } from '../controllers/logsController';
 import { linkedinQueueController } from '../controllers/linkedinQueueController';
@@ -102,9 +103,9 @@ export function apiRouter(appVersion: string): express.Router {
   api.get('/assets/template.csv', handle(assetController.template));
   /* External attack surface (verified domains). */
   api.get('/external', ...tenantCan('inventory.read'), handle(externalController.list));
-  api.post('/external/domains', ...tenantCan('inventory.write'), writeLimiter, handle(externalController.add));
-  api.post('/external/domains/:id/verify', ...tenantCan('inventory.write'), sendLimiter, handle(externalController.verify));
-  api.post('/external/domains/:id/check', ...tenantCan('inventory.write'), sendLimiter, handle(externalController.check));
+  api.post('/external/domains', ...tenantCan('inventory.write'), requireFeature('external'), writeLimiter, handle(externalController.add));
+  api.post('/external/domains/:id/verify', ...tenantCan('inventory.write'), requireFeature('external'), sendLimiter, handle(externalController.verify));
+  api.post('/external/domains/:id/check', ...tenantCan('inventory.write'), requireFeature('external'), sendLimiter, handle(externalController.check));
   api.delete('/external/domains/:id', ...tenantCan('inventory.write'), writeLimiter, handle(externalController.remove));
   api.get('/assets/sbom', ...tenantCan('inventory.read'), sendLimiter, handle((req, res) => assetController.companySbom(req, res, appVersion)));
   api.get('/assets/:id/sbom', ...tenantCan('inventory.read'), sendLimiter, handle((req, res) => assetController.sbom(req, res, appVersion)));
@@ -120,8 +121,8 @@ export function apiRouter(appVersion: string): express.Router {
 
   /* Inventory agents: tokens (admins) and the hosts that report. */
   api.get('/inventory/agents', ...tenantCan('inventory.read'), handle(inventoryController.agents));
-  api.get('/inventory/tokens', ...tenantCan('agents.tokens'), handle(inventoryController.listTokens));
-  api.post('/inventory/tokens', ...tenantCan('agents.tokens'), writeLimiter, handle(inventoryController.createToken));
+  api.get('/inventory/tokens', ...tenantCan('agents.tokens'), requireFeature('agents'), handle(inventoryController.listTokens));
+  api.post('/inventory/tokens', ...tenantCan('agents.tokens'), requireFeature('agents'), writeLimiter, handle(inventoryController.createToken));
   api.delete('/inventory/tokens/:id', ...tenantCan('agents.tokens'), writeLimiter, handle(inventoryController.revokeToken));
 
   /* GitHub: connections (admins), sync and what it found. */
@@ -133,16 +134,16 @@ export function apiRouter(appVersion: string): express.Router {
   api.get('/risk/activity', ...tenantCan('inventory.read'), handle(riskController.activity));
   api.get('/risk/sla', ...tenantCan('inventory.read'), handle(riskController.getSla));
   api.get('/risk/report', ...tenantCan('inventory.read'), sendLimiter, handle(riskController.report));
-  api.put('/risk/sla', ...tenantCan('risk.accept'), writeLimiter, handle(riskController.updateSla));
+  api.put('/risk/sla', ...tenantCan('risk.accept'), requireFeature('sla'), writeLimiter, handle(riskController.updateSla));
   api.post('/risk/findings/bulk', ...tenantCan('inventory.write'), writeLimiter, handle(riskController.bulkUpdate));
   api.get('/risk/findings/:id/events', ...tenantCan('inventory.read'), handle(riskController.events));
   api.patch('/risk/findings/:id', ...tenantCan('inventory.write'), writeLimiter, handle(riskController.update));
 
   api.get('/github/connections', ...tenantCan('inventory.read'), handle(githubController.list));
-  api.post('/github/connections', ...tenantCan('integrations.github'), writeLimiter, handle(githubController.create));
-  api.put('/github/connections/:id', ...tenantCan('integrations.github'), writeLimiter, handle(githubController.update));
+  api.post('/github/connections', ...tenantCan('integrations.github'), requireFeature('github'), writeLimiter, handle(githubController.create));
+  api.put('/github/connections/:id', ...tenantCan('integrations.github'), requireFeature('github'), writeLimiter, handle(githubController.update));
   api.delete('/github/connections/:id', ...tenantCan('integrations.github'), writeLimiter, handle(githubController.remove));
-  api.post('/github/connections/:id/sync', ...tenantCan('inventory.write'), writeLimiter, handle(githubController.sync));
+  api.post('/github/connections/:id/sync', ...tenantCan('inventory.write'), requireFeature('github'), writeLimiter, handle(githubController.sync));
   api.get('/github/repositories', ...tenantCan('inventory.read'), handle(githubController.repositories));
   api.get('/github/repositories/:assetId/alerts', ...tenantCan('inventory.read'), handle(githubController.alerts));
   api.post('/github/repositories/:assetId/ignore', ...tenantCan('inventory.write'), writeLimiter, handle(githubController.ignore));
@@ -152,7 +153,7 @@ export function apiRouter(appVersion: string): express.Router {
   /* Company: settings and AI provider */
   api.get('/tenant/settings', ...tenantCan('settings.manage'), handle(tenantSettingsController.get));
   api.put('/tenant/settings', ...tenantCan('settings.manage'), writeLimiter, handle(tenantSettingsController.update));
-  api.post('/tenant/ai/test', ...tenantCan('settings.manage'), writeLimiter, handle(tenantSettingsController.testAi));
+  api.post('/tenant/ai/test', ...tenantCan('settings.manage'), requireFeature('ai'), writeLimiter, handle(tenantSettingsController.testAi));
 
   /* Company: delivery channels */
   api.get('/channels', ...tenantCan('channels.read'), handle(channelController.list));
@@ -196,16 +197,16 @@ export function apiRouter(appVersion: string): express.Router {
   api.post('/linkedin/posts', requirePermission('linkedin.approve'), sendLimiter, handle(linkedinController.publish));
   api.get('/linkedin/queue', ...tenantCan('content.generate'), handle(linkedinQueueController.list));
   /* Scheduling a post by hand publishes it without review: approvers only. */
-  api.post('/linkedin/queue', ...tenantCan('linkedin.approve'), writeLimiter, handle(linkedinQueueController.schedule));
+  api.post('/linkedin/queue', ...tenantCan('linkedin.approve'), requireFeature('linkedin'), writeLimiter, handle(linkedinQueueController.schedule));
   api.put('/linkedin/queue/:id', ...tenantCan('content.generate'), writeLimiter, handle(linkedinQueueController.update));
-  api.post('/linkedin/queue/:id/approve', ...tenantCan('linkedin.approve'), sendLimiter, handle(linkedinQueueController.approve));
+  api.post('/linkedin/queue/:id/approve', ...tenantCan('linkedin.approve'), requireFeature('linkedin'), sendLimiter, handle(linkedinQueueController.approve));
   api.post('/linkedin/queue/:id/reject', ...tenantCan('linkedin.approve'), writeLimiter, handle(linkedinQueueController.reject));
   api.post('/linkedin/queue/:id/cancel', ...tenantCan('content.generate'), writeLimiter, handle(linkedinQueueController.cancel));
 
   /* Post generation */
   api.post('/generate', requirePermission('content.generate'), writeLimiter, handle(generateController.template));
   api.post('/digest', requirePermission('content.generate'), writeLimiter, handle(generateController.digest));
-  api.post('/generate-ai', writeLimiter, ...tenantCan('content.generate'), handle(generateController.ai));
+  api.post('/generate-ai', writeLimiter, ...tenantCan('content.generate'), requireFeature('ai'), handle(generateController.ai));
 
   return api;
 }

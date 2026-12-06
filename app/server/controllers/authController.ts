@@ -1,3 +1,4 @@
+import { PLAN_RULES } from '../shared/plans';
 import { audit } from '../services/logs/logStore';
 import type express from 'express';
 import QRCode from 'qrcode';
@@ -58,6 +59,8 @@ export const authController = {
         ? {
           id: t.id, name: t.name, language: t.language, timezone: t.timezone,
           aiProvider: t.aiProvider, aiConfigured: t.aiProvider !== 'none' && Boolean(t.aiKey),
+          /* What the plan unlocks; the server enforces the same rules. */
+          plan: t.plan, features: PLAN_RULES[t.plan].features, limits: PLAN_RULES[t.plan].limits,
         }
         : null,
     });

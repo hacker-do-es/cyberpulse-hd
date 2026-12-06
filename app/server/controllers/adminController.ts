@@ -1,3 +1,4 @@
+import { isPlan } from '../shared/plans';
 import type express from 'express';
 import { badRequest, conflict, idParam, isUniqueViolation, notFound, str } from '../lib/http';
 import { sessionRepository } from '../repositories/sessionRepository';
@@ -7,7 +8,7 @@ import { createTenant } from '../useCases/createTenant';
 function summaries(id?: number) {
   return tenantRepository.summaries(id).map((r) => ({
     id: r.id, name: r.name, language: r.language, timezone: r.timezone, active: r.active,
-    aiProvider: r.aiProvider, createdAt: r.createdAt,
+    aiProvider: r.aiProvider, plan: r.plan, createdAt: r.createdAt,
     counts: { users: r.users, stack: r.stack, channels: r.channels },
   }));
 }
@@ -26,7 +27,7 @@ export const adminController = {
   update(req: express.Request, res: express.Response) {
     const id = idParam(req);
     if (!tenantRepository.findById(id)) throw notFound('Company not found');
-    const { name, active } = req.body ?? {};
+    const { name, active, plan } = req.body ?? {};
     if (name !== undefined) {
       const n = str(name, 100);
       if (!n) throw badRequest('Company name is required (max 100 characters)');
@@ -36,6 +37,10 @@ export const adminController = {
         if (isUniqueViolation(err)) throw conflict('A company with that name already exists');
         throw err;
       }
+    }
+    if (plan !== undefined) {
+      if (!isPlan(plan)) throw badRequest('plan must be "free" or "full"');
+      tenantRepository.update(id, { plan });
     }
     if (active !== undefined) {
       tenantRepository.update(id, { active: Boolean(active) });

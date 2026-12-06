@@ -46,6 +46,11 @@ export type Permission =
   | 'settings.manage' | 'agents.tokens' | 'users.manage' | 'content.generate'
   | 'linkedin.connect' | 'linkedin.approve' | 'integrations.github' | 'risk.accept';
 
+/* Mirrors server/shared/plans.ts. */
+export type Plan = 'free' | 'full';
+export type PlanFeature = 'agents' | 'github' | 'external' | 'sla' | 'linkedin' | 'ai';
+export type PlanLimit = 'assets' | 'stack' | 'channels' | 'usersPerRole';
+
 export interface Me {
   user: { id: number; username: string; displayName: string | null; role: Role; totpEnabled: boolean };
   permissions: Permission[];
@@ -57,6 +62,9 @@ export interface Me {
     timezone: string;
     aiProvider: 'none' | 'anthropic' | 'openai';
     aiConfigured: boolean;
+    plan: Plan;
+    features: PlanFeature[];
+    limits: Record<PlanLimit, number | null>;
   };
 }
 
@@ -387,15 +395,16 @@ export interface TenantSummary {
   timezone: string;
   active: boolean;
   aiProvider: string;
+  plan: Plan;
   createdAt: string;
   counts: { users: number; stack: number; channels: number };
 }
 
 export const adminApi = {
   list: () => call<{ tenants: TenantSummary[] }>('GET', '/api/admin/tenants').then((r) => r.tenants),
-  create: (t: { name: string; language: string; timezone: string; admin?: { username: string; password: string; displayName?: string } }) =>
+  create: (t: { name: string; language: string; timezone: string; plan?: Plan; admin?: { username: string; password: string; displayName?: string } }) =>
     call<{ tenant: TenantSummary }>('POST', '/api/admin/tenants', t).then((r) => r.tenant),
-  update: (id: number, t: { name?: string; active?: boolean }) =>
+  update: (id: number, t: { name?: string; active?: boolean; plan?: Plan }) =>
     call<{ tenant: TenantSummary }>('PATCH', `/api/admin/tenants/${id}`, t).then((r) => r.tenant),
   remove: (id: number, confirmName: string) => call<{ success: true }>('DELETE', `/api/admin/tenants/${id}`, { confirmName }),
 };

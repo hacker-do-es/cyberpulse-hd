@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { authApi, type Me, type Permission } from '@/services/hdApi';
+import { authApi, type Me, type Permission, type PlanFeature } from '@/services/hdApi';
 
 interface AuthState {
   me: Me | null;
@@ -70,6 +70,17 @@ export function useAuth(): AuthState {
 export function useCan(): (perm: Permission) => boolean {
   const { me } = useAuth();
   return useCallback((perm: Permission) => Boolean(me?.permissions?.includes(perm)), [me]);
+}
+
+/* What the active company's plan includes (locks and upgrade notes only;
+   the server refuses the rest). No company selected: nothing is locked. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function usePlanHas(): (feature: PlanFeature) => boolean {
+  const { me } = useAuth();
+  return useCallback((feature: PlanFeature) => {
+    const t = me?.activeTenant;
+    return !t || !t.features || t.features.includes(feature);
+  }, [me]);
 }
 
 /* Wraps window.fetch once so a 401 from any /api call (other than the login

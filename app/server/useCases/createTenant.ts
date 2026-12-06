@@ -1,3 +1,4 @@
+import { isPlan } from '../shared/plans';
 import { getDb } from '../db/client';
 import { badRequest, conflict, isUniqueViolation, optStr, str } from '../lib/http';
 import { tenantRepository } from '../repositories/tenantRepository';
@@ -10,6 +11,8 @@ export interface CreateTenantInput {
   name?: unknown;
   language?: unknown;
   timezone?: unknown;
+  /* Companies created by Hacker-Do default to full; sign-ups pass 'free'. */
+  plan?: unknown;
   admin?: { username?: unknown; password?: unknown; displayName?: unknown } | null;
 }
 
@@ -21,6 +24,8 @@ export async function createTenant(input: CreateTenantInput): Promise<number> {
   if (language !== 'en' && language !== 'es') throw badRequest('language must be "es" or "en"');
   const timezone = input.timezone ?? 'Europe/Madrid';
   if (!isValidTimeZone(timezone)) throw badRequest('Unknown time zone');
+  const plan = input.plan ?? 'full';
+  if (!isPlan(plan)) throw badRequest('plan must be "free" or "full"');
 
   const admin = input.admin;
   let adminValues: { username: string; passwordHash: string; displayName: string | null } | null = null;
@@ -41,7 +46,7 @@ export async function createTenant(input: CreateTenantInput): Promise<number> {
 
   try {
     return getDb().transaction(() => {
-      const tenant = tenantRepository.create({ name, language, timezone });
+      const tenant = tenantRepository.create({ name, language, timezone, plan });
       if (adminValues) userRepository.create({ ...adminValues, role: 'admin', tenantId: tenant.id });
       return tenant.id;
     });

@@ -1,3 +1,4 @@
+import { tenantHas } from '../services/plan';
 import { and, eq, sql } from 'drizzle-orm';
 import { getDb } from '../db/client';
 import { assets, githubAlerts, stackItemAssets, techStack, type AssetRow, type GithubConnectionRow } from '../db/schema';
@@ -475,6 +476,8 @@ export function ignoreRepository(tenantId: number, asset: { id: number; model: s
 /* Daily: every connection, one after the other. */
 export async function syncAllGithub(): Promise<void> {
   for (const c of githubRepository.all()) {
+    /* A company moved down to free keeps what was synced; it is not refreshed. */
+    if (!tenantHas(c.tenantId, 'github')) continue;
     try {
       const s = await syncGithubConnection(c.id);
       if (s) console.log(`[GITHUB] connection ${c.id}: ${s.status} repos=${s.repos} failed=${s.failed} tech=${s.technologies} alerts=${s.alerts}`);

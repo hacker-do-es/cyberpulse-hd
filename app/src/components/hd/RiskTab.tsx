@@ -9,10 +9,10 @@ import {
   riskApi, type Assignee, type AssetRiskRow, type FindingChange, type FindingEvent, type FindingStatus, type FindingStatusFilter,
   type RiskFinding, type RiskOverview, type RiskPriority, type SlaPolicy,
 } from '@/services/hdApi';
-import { useAuth, useCan } from '@/lib/auth';
+import { useAuth, useCan, usePlanHas } from '@/lib/auth';
 import { timeAgo } from '@/lib/dateUtils';
 import { tr, useI18n } from '@/lib/i18n';
-import { Badge, EmptyState, Field, PageHeader, Panel } from './ui';
+import { Badge, EmptyState, Field, FullPlanNotice, PageHeader, Panel } from './ui';
 import { inputCls, notifyError, selectCls } from './helpers';
 
 /* Risk: every known vulnerability on the company's assets (agent packages,
@@ -532,6 +532,7 @@ export default function RiskTab() {
   const canRefresh = can('inventory.write');
   const canEdit = can('inventory.write');
   const canAccept = can('risk.accept');
+  const hasSla = usePlanHas()('sla');
   const [data, setData] = useState<RiskOverview | null>(null);
   const [view, setView] = useState<'assets' | 'findings'>('assets');
   const [priority, setPriority] = useState<RiskPriority | ''>('');
@@ -824,7 +825,7 @@ export default function RiskTab() {
         icon={<Timer size={18} />}
         description={tr('How many days the company gives itself to fix a vulnerability, by priority. Overdue ones are flagged here and reminded in the channel digests that include findings.')}
       >
-        {data ? <SlaSettings key={JSON.stringify(data.sla.policy)} policy={data.sla.policy} canManage={canAccept} onSaved={() => void load()} /> : <p className="text-sm text-text-tertiary">{tr('Loading…')}</p>}
+        {!hasSla ? <FullPlanNotice feature="sla" /> : data ? <SlaSettings key={JSON.stringify(data.sla.policy)} policy={data.sla.policy} canManage={canAccept} onSaved={() => void load()} /> : <p className="text-sm text-text-tertiary">{tr('Loading…')}</p>}
         <details className="mt-5 text-xs">
           <summary className="cursor-pointer text-text-secondary inline-flex items-center gap-1"><History size={12} /> {tr('Latest changes (audit trail)')}</summary>
           <div className="mt-3"><Activity key={saves} /></div>

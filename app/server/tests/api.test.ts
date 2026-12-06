@@ -2842,3 +2842,100 @@ describe('duplicate news', () => {
     ]);
   });
 });
+
+describe('plans', () => {
+  const root = new Client();
+  const admin = new Client();
+
+  it('locks full features on free, caps the inventory and one user per role, and unlocks when moved to full', async () => {
+    await root.login('root', PW);
+    const created = await root.req('POST', '/api/admin/tenants', { name: 'Freeco', language: 'en', plan: 'free', admin: { username: 'freead', password: PW } });
+    expect(created.status).toBe(201);
+    expect(created.body.tenant.plan).toBe('free');
+    const tid = created.body.tenant.id;
+    /* Companies created by Hacker-Do default to full. */
+    const other = await root.req('POST', '/api/admin/tenants', { name: 'Fullco', language: 'en' });
+    expect(other.body.tenant.plan).toBe('full');
+    expect((await root.req('PATCH', `/api/admin/tenants/${other.body.tenant.id}`, { plan: 'gold' })).status).toBe(400);
+
+    await admin.login('freead', PW);
+    const me = (await admin.req('GET', '/api/auth/me')).body.activeTenant;
+    expect(me.plan).toBe('free');
+    expect(me.features).toEqual([]);
+    expect(me.limits).toMatchObject({ assets: 25, stack: 50, channels: 1, usersPerRole: 1 });
+
+    /* Full features answer PLAN_REQUIRED; reading stays open. */
+    const locked = async (method: string, url: string, body?: unknown) => {
+      const r = await admin.req(method, url, body);
+      expect(r.status, url).toBe(403);
+      expect(r.body.code, url).toBe('PLAN_REQUIRED');
+    };
+    await locked('POST', '/api/inventory/tokens', { name: 'x' });
+    await locked('POST', '/api/github/connections', { name: 'x', token: 'ghp_x' });
+    await locked('POST', '/api/external/domains', { domain: 'freeco.example' });
+    await locked('PUT', '/api/risk/sla', { kev: 1, critical: 2, high: 3, medium: 4, low: null });
+    await locked('PUT', '/api/tenant/settings', { ai: { provider: 'openai' } });
+    expect((await admin.req('GET', '/api/external')).status).toBe(200);
+    expect((await admin.req('GET', '/api/github/connections')).status).toBe(200);
+    /* No deadlines without the SLA. */
+    expect((await admin.req('GET', '/api/risk/sla')).body.policy).toEqual({ kev: null, critical: null, high: null, medium: null, low: null });
+
+    /* One user per company role (the admin already holds theirs). */
+    const add = (username: string, role: string) => admin.req('POST', '/api/users', { username, password: PW, role });
+    const lim = await add('freead2', 'admin');
+    expect(lim.status).toBe(403);
+    expect(lim.body).toMatchObject({ code: 'PLAN_LIMIT', limit: 'usersPerRole', role: 'admin' });
+    expect((await add('freeop', 'operator')).status).toBe(201);
+    const mem = await add('freemem', 'member');
+    expect(mem.status).toBe(201);
+    expect((await add('freemem2', 'member')).status).toBe(403);
+    expect((await admin.req('PATCH', `/api/users/${mem.body.user.id}`, { role: 'operator' })).body.code).toBe('PLAN_LIMIT');
+    expect((await admin.req('PATCH', `/api/users/${mem.body.user.id}`, { role: 'member', displayName: 'Mem' })).status).toBe(200);
+
+    /* One channel. */
+    const channel = (name: string) => admin.req('POST', '/api/channels', {
+      name, type: 'rocketchat', webhookUrl: hookUrl, schedule: { type: 'weekly', timeOfDay: '09:00', weekdays: [1] },
+    });
+    expect((await channel('first')).status).toBe(201);
+    expect((await channel('second')).body.code).toBe('PLAN_LIMIT');
+
+    /* 25 active assets, also through a CSV (checked in the preview too). */
+    const csv = 'name;type\n' + Array.from({ length: 24 }, (_, i) => `FA${i};server`).join('\n') + '\n';
+    expect((await admin.req('POST', '/api/assets/import?mode=merge', undefined, { raw: csv })).status).toBe(200);
+    const one = await admin.req('POST', '/api/assets', { name: 'FA-LAST' });
+    expect(one.status).toBe(201);
+    const over = await admin.req('POST', '/api/assets', { name: 'FA-OVER' });
+    expect(over.body).toMatchObject({ code: 'PLAN_LIMIT', limit: 'assets', max: 25 });
+    expect((await admin.req('POST', '/api/assets/import?dryRun=true&mode=merge', undefined, { raw: 'name;type\nFA-NEW;server\n' })).body.code).toBe('PLAN_LIMIT');
+    /* Retiring one frees its place; bringing it back needs one. */
+    expect((await admin.req('POST', `/api/assets/${one.body.item.id}/retire`, { reason: 'gone' })).status).toBe(200);
+    expect((await admin.req('POST', '/api/assets', { name: 'FA-OVER' })).status).toBe(201);
+    expect((await admin.req('POST', `/api/assets/${one.body.item.id}/reactivate`)).body.code).toBe('PLAN_LIMIT');
+
+    /* Moved to full: everything opens, the stored SLA comes back. */
+    expect((await root.req('PATCH', `/api/admin/tenants/${tid}`, { plan: 'full' })).body.tenant.plan).toBe('full');
+    expect((await admin.req('GET', '/api/auth/me')).body.activeTenant.features).toContain('agents');
+    expect((await admin.req('GET', '/api/risk/sla')).body.policy.kev).toBe(7);
+    expect((await admin.req('POST', '/api/inventory/tokens', { name: 'Servers' })).status).toBe(201);
+    expect((await add('freead2', 'admin')).status).toBe(201);
+    expect((await channel('second')).status).toBe(201);
+    expect((await admin.req('POST', `/api/assets/${one.body.item.id}/reactivate`)).status).toBe(200);
+  });
+
+  it('refuses agent reports once the company is back on free', async () => {
+    const tid = (await root.req('GET', '/api/admin/tenants')).body.tenants.find((t: any) => t.name === 'Freeco').id;
+    const tok = (await admin.req('POST', '/api/inventory/tokens', { name: 'Late' })).body.token;
+    expect((await root.req('PATCH', `/api/admin/tenants/${tid}`, { plan: 'free' })).status).toBe(200);
+    const r = await fetch(`${base}/api/inventory/report`, {
+      method: 'POST', headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'text/plain' }, body: 'host\tx',
+    });
+    expect(r.status).toBe(403);
+    expect((await r.json()).code).toBe('PLAN_REQUIRED');
+    /* Over the caps after moving down: editing and removing still work. */
+    const assets = (await admin.req('GET', '/api/assets')).body.assets;
+    const a = assets.find((x: any) => x.name === 'FA0');
+    expect((await admin.req('PUT', `/api/assets/${a.id}`, { name: 'FA0', criticality: 'high' })).status).toBe(200);
+    expect((await admin.req('DELETE', `/api/assets/${a.id}`)).status).toBe(200);
+    expect((await admin.req('POST', '/api/assets', { name: 'FA-MORE' })).body.code).toBe('PLAN_LIMIT');
+  });
+});

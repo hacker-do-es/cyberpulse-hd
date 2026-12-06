@@ -1,3 +1,4 @@
+import { planHas } from '../shared/plans';
 import type { ChannelRow, TenantRow } from '../db/schema';
 import { channelRepository } from '../repositories/channelRepository';
 import { linkedinQueueRepository } from '../repositories/linkedinQueueRepository';
@@ -21,6 +22,7 @@ function articlesJson(items: Array<{ id: number; title: string; url: string }>):
 }
 
 export async function runLinkedInChannel(channel: ChannelRow, tenant: TenantRow, now: Date): Promise<RunResult> {
+  if (!planHas(tenant.plan, 'linkedin')) return { status: 'skipped', articleCount: 0, detail: 'LinkedIn publishing is not in the company\'s plan' };
   const owner = channel.liUserId;
   const wanted = channel.liAuthor || 'member';
   if (!owner) return { status: 'error', articleCount: 0, detail: 'The user who set up this LinkedIn channel no longer exists. Edit the channel to take it over.' };

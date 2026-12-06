@@ -1,3 +1,4 @@
+import { planRequired, tenantHas } from '../services/plan';
 import type express from 'express';
 import fs from 'fs';
 import { randomBytes } from 'crypto';
@@ -45,6 +46,10 @@ export const inventoryController = {
     if (!row) {
       audit({ action: 'inventory.report', detail: 'denied: unknown or revoked token', level: 'warn', ip: req.ip ?? null });
       throw new HttpError(401, 'Invalid inventory token');
+    }
+    if (!tenantHas(row.tenantId, 'agents')) {
+      audit({ action: 'inventory.report', detail: `denied: agents not in the plan token=${row.prefix}`, level: 'warn', tenantId: row.tenantId, ip: req.ip ?? null });
+      throw planRequired('agents');
     }
     if (typeof req.body !== 'string' || !req.body.trim()) throw badRequest('Send the report as text/plain');
 

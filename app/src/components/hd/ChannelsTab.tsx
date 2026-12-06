@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { channelsApi, type Channel, type ChannelInput, type ChannelType, type Delivery, type LinkedInChannelSettings, type Severity, type SmtpSettings } from '@/services/hdApi';
 import { LinkedInQueuePanel } from './LinkedInQueue';
 import { authorOptions, useLinkedInStatus } from './linkedinHelpers';
-import { useAuth, useCan } from '@/lib/auth';
+import { useAuth, useCan, usePlanHas } from '@/lib/auth';
 import { Panel, PageHeader, Field, Badge, EmptyState } from './ui';
 import { criticalityLabel } from './assetLabels';
 import { inputCls, selectCls, notifyError, formatDateTime, WEEKDAYS } from './helpers';
@@ -210,6 +210,7 @@ function ChannelDialog({ channel, aiConfigured, onClose, onSaved }: {
   const [tg, setTg] = useState({ botToken: '', chatId: '' });
   const [li, setLi] = useState<LinkedInChannelSettings>(LI_DEFAULT);
   const liStatus = useLinkedInStatus().status;
+  const hasLinkedIn = usePlanHas()('linkedin');
   const liOptions = authorOptions(liStatus, `${liStatus?.name ?? 'LinkedIn'} (${tr('my profile')})`);
 
   useEffect(() => {
@@ -309,7 +310,7 @@ function ChannelDialog({ channel, aiConfigured, onClose, onSaved }: {
                 <option value="rocketchat">{tr("Rocket.Chat")}</option>
                 <option value="discord">Discord</option>
                 <option value="telegram">Telegram</option>
-                {(liStatus?.configured || f.type === 'linkedin') && <option value="linkedin">LinkedIn</option>}
+                {((liStatus?.configured && hasLinkedIn) || f.type === 'linkedin') && <option value="linkedin">LinkedIn</option>}
                 <option value="email">{tr("Email")}</option>
               </select>
             </Field>

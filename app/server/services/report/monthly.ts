@@ -148,7 +148,7 @@ export interface MonthlyReport {
   };
 }
 
-export function buildMonthlyReport(tenant: Pick<TenantRow, 'id' | 'name' | 'language' | 'timezone' | 'slaKevDays' | 'slaCriticalDays' | 'slaHighDays' | 'slaMediumDays' | 'slaLowDays'>, month: Month, now = new Date()): MonthlyReport {
+export function buildMonthlyReport(tenant: Pick<TenantRow, 'id' | 'name' | 'language' | 'timezone' | 'plan' | 'slaKevDays' | 'slaCriticalDays' | 'slaHighDays' | 'slaMediumDays' | 'slaLowDays'>, month: Month, now = new Date()): MonthlyReport {
   const tz = tenant.timezone || 'Europe/Madrid';
   const policy = slaOf(tenant);
   const { start, end } = monthRange(month, tz);

@@ -1,3 +1,4 @@
+import { planHas } from '../shared/plans';
 import Anthropic from '@anthropic-ai/sdk';
 import { config } from '../config';
 import type { AiProvider } from '../db/schema';
@@ -36,7 +37,7 @@ export class AiError extends Error {
 
 export function getTenantAiConfig(tenantId: number): AiConfig | null {
   const t = tenantRepository.findById(tenantId);
-  if (!t || t.aiProvider === 'none' || !t.aiKey) return null;
+  if (!t || t.aiProvider === 'none' || !t.aiKey || !planHas(t.plan, 'ai')) return null;
   return {
     provider: t.aiProvider,
     model: t.aiModel || (t.aiProvider === 'anthropic' ? DEFAULT_ANTHROPIC_MODEL : DEFAULT_OPENAI_MODEL),

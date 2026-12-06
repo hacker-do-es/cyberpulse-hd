@@ -14,7 +14,7 @@ const HistoryTab = lazy(() => import('./HistoryTab'));
 const LogsTab = lazy(() => import('./hd/LogsTab'));
 import type { SourceInfo } from '@/hooks/useRSSFeeds';
 import { Menu, LogOut, UserCog, Building2, ChevronDown } from 'lucide-react';
-import { useAuth, useCan } from '@/lib/auth';
+import { useAuth, useCan, usePlanHas } from '@/lib/auth';
 import { tabsFor } from './Navbar';
 import { roleLabel } from './hd/roleLabels';
 import ChannelsTab from './hd/ChannelsTab';
@@ -26,6 +26,7 @@ import RiskTab from './hd/RiskTab';
 import ExternalTab from './hd/ExternalTab';
 import AdminTab from './hd/AdminTab';
 import AccountDialog from './hd/AccountDialog';
+import { FullPlanNotice } from './hd/ui';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -68,6 +69,7 @@ export default function Layout() {
   /* Subscribes the whole shell to language changes: every screen below re-renders with it. */
   useI18n();
   const can = useCan();
+  const has = usePlanHas();
   const permissions = useMemo(() => me?.permissions ?? [], [me]);
   const hasTenant = Boolean(me?.activeTenant);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -322,15 +324,18 @@ export default function Layout() {
         return <AssetsTab key={`assets-${me?.activeTenant?.id}`} onChanged={refreshStackNews} />;
       case 'external':
         if (!hasTenant) return <NeedsCompany onPick={pickCompany} />;
+        if (!has('external')) return <FullPlanNotice feature="external" page />;
         return <ExternalTab key={`external-${me?.activeTenant?.id}`} />;
       case 'agents':
         if (!hasTenant) return <NeedsCompany onPick={pickCompany} />;
+        if (!has('agents')) return <FullPlanNotice feature="agents" page />;
         return <AgentsTab key={`agents-${me?.activeTenant?.id}`} />;
       case 'risk':
         if (!hasTenant) return <NeedsCompany onPick={pickCompany} />;
         return <RiskTab key={`risk-${me?.activeTenant?.id}`} />;
       case 'github':
         if (!hasTenant) return <NeedsCompany onPick={pickCompany} />;
+        if (!has('github')) return <FullPlanNotice feature="github" page />;
         return <GithubTab key={`github-${me?.activeTenant?.id}`} />;
       case 'settings':
         if (!hasTenant) return <NeedsCompany onPick={pickCompany} />;
@@ -389,7 +394,7 @@ export default function Layout() {
           >
             <Menu size={20} />
           </button>
-          <Navbar activeTab={activeTab} onTabChange={setActiveTab} permissions={permissions} />
+          <Navbar activeTab={activeTab} onTabChange={setActiveTab} permissions={permissions} has={has} />
           <div className="ml-auto flex items-center gap-2 pl-3 shrink-0">
             {can('platform.switchTenant') ? (
               <select

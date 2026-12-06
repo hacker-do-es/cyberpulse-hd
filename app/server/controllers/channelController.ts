@@ -1,3 +1,4 @@
+import { assertFeature, assertWithinLimit } from '../services/plan';
 import type express from 'express';
 import { ASSET_CRITICALITIES, type ChannelRow, type ChannelType } from '../db/schema';
 import { decryptSecret, encryptSecret } from '../lib/crypto';
@@ -321,6 +322,8 @@ export const channelController = {
     if (channelRepository.count(tid) >= MAX_CHANNELS_PER_TENANT) {
       throw conflict(`A company can have at most ${MAX_CHANNELS_PER_TENANT} channels`);
     }
+    assertWithinLimit(tid, 'channels', channelRepository.count(tid) + 1);
+    if (v.type === 'linkedin') assertFeature(tid, 'linkedin');
     const row = channelRepository.create(tid, { ...v, ...reportStart(v, undefined, tid), webhookUrl: encryptSecret(v.webhookUrl!) });
     rescheduleChannel(row.id);
     res.status(201).json({ channel: channelOut(channelRepository.findById(row.id)!) });
@@ -329,6 +332,7 @@ export const channelController = {
   update(req: express.Request, res: express.Response) {
     const existing = channelOf(req);
     const v = parseChannelInput(req.body, existing, req.auth!.user.id);
+    if (v.type === 'linkedin' && existing.type !== 'linkedin') assertFeature(existing.tenantId, 'linkedin');
     channelRepository.update(existing.id, existing.tenantId, {
       ...v,
       ...reportStart(v, existing, existing.tenantId),

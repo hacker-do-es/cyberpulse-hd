@@ -5,9 +5,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { COMPANY_ROLES, settingsApi, usersApi, type CompanyRole, type TenantSettings, type TenantUser } from '@/services/hdApi';
-import { useAuth, useCan } from '@/lib/auth';
+import { useAuth, useCan, usePlanHas } from '@/lib/auth';
 import { companyRoleHint, roleLabel } from './roleLabels';
-import { Panel, PageHeader, Field, Badge, EmptyState } from './ui';
+import { Panel, PageHeader, Field, Badge, EmptyState, FullPlanNotice } from './ui';
 import { inputCls, selectCls, notifyError, formatDateTime, TIMEZONES } from './helpers';
 import { tr } from '@/lib/i18n';
 
@@ -35,6 +35,7 @@ export default function SettingsTab() {
 
 function CompanyAndAi() {
   const { refresh } = useAuth();
+  const hasAi = usePlanHas()('ai');
   const [s, setS] = useState<TenantSettings | null>(null);
   const [language, setLanguage] = useState<'es' | 'en'>('es');
   const [timezone, setTimezone] = useState('Europe/Madrid');
@@ -143,11 +144,12 @@ function CompanyAndAi() {
         </Field>
 
         <Field label={tr("AI provider")} htmlFor="provider">
-          <select id="provider" className={selectCls} value={provider} onChange={(e) => changeProvider(e.target.value as 'none' | 'anthropic' | 'openai')}>
+          <select id="provider" className={selectCls} value={provider} disabled={!hasAi && provider === 'none'} onChange={(e) => changeProvider(e.target.value as 'none' | 'anthropic' | 'openai')}>
             <option value="none">{tr("None (templates only)")}</option>
             <option value="anthropic">{tr("Claude (Anthropic)")}</option>
             <option value="openai">{tr("ChatGPT (OpenAI)")}</option>
           </select>
+          {!hasAi && <div className="mt-2"><FullPlanNotice feature="ai" /></div>}
         </Field>
 
         {provider === 'anthropic' && (

@@ -1,3 +1,5 @@
+import { planHas } from '../shared/plans';
+import { planRequired } from '../services/plan';
 import type express from 'express';
 import { encryptSecret, decryptSecret } from '../lib/crypto';
 import { badRequest, conflict, HttpError, mask, optStr, tenantOf } from '../lib/http';
@@ -51,6 +53,8 @@ export const tenantSettingsController = {
     const ai = body.ai ?? {};
     const provider = ai.provider === undefined ? current.aiProvider : ai.provider;
     if (!['none', 'anthropic', 'openai'].includes(provider)) throw badRequest('Unknown AI provider');
+    /* Turning AI off is always allowed; setting it up needs the plan. */
+    if (body.ai !== undefined && provider !== 'none' && !planHas(current.plan, 'ai')) throw planRequired('ai');
 
     let model: string | null = ai.model === undefined ? current.aiModel : optStr(ai.model, 100);
     let baseUrl: string | null = ai.baseUrl === undefined ? current.aiBaseUrl : optStr(ai.baseUrl, 300);

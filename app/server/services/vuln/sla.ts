@@ -12,6 +12,7 @@
    The priority is the current one (EPSS and KEV change daily), so a
    deadline can move closer when a CVE starts being exploited. */
 
+import { planHas } from '../../shared/plans';
 import type { TenantRow } from '../../db/schema';
 import { fromSqlUtc } from '../schedule';
 import type { Priority } from './risk';
@@ -32,7 +33,12 @@ export type SlaState = 'none' | 'ok' | 'soon' | 'overdue';
 
 const DAY = 86_400_000;
 
-export function slaOf(t: Pick<TenantRow, 'slaKevDays' | 'slaCriticalDays' | 'slaHighDays' | 'slaMediumDays' | 'slaLowDays'>): SlaPolicy {
+/* Without the SLA in the plan nothing has a deadline (the stored days are
+   kept for when the company moves up). */
+export const NO_SLA: SlaPolicy = { kev: null, critical: null, high: null, medium: null, low: null };
+
+export function slaOf(t: Pick<TenantRow, 'plan' | 'slaKevDays' | 'slaCriticalDays' | 'slaHighDays' | 'slaMediumDays' | 'slaLowDays'>): SlaPolicy {
+  if (!planHas(t.plan, 'sla')) return NO_SLA;
   return { kev: t.slaKevDays, critical: t.slaCriticalDays, high: t.slaHighDays, medium: t.slaMediumDays, low: t.slaLowDays };
 }
 

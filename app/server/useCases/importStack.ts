@@ -2,6 +2,7 @@ import { badRequest } from '../lib/http';
 import { assetRepository } from '../repositories/assetRepository';
 import { stackRepository } from '../repositories/stackRepository';
 import { parseStackCsv, stackKey } from '../services/csv';
+import { assertWithinLimit, usage } from '../services/plan';
 
 /* Preview (dryRun) and import share one parser, so what the admin sees in the
    preview is exactly what gets written. */
@@ -40,6 +41,9 @@ export function importStack(tenantId: number, csv: string, mode: 'append' | 'rep
     assetsToCreateCount: newAssets.size,
     preview: toInsert.slice(0, 200),
   };
+
+  assertWithinLimit(tenantId, 'stack', (mode === 'replace' ? 0 : stackRepository.count(tenantId)) + toInsert.length);
+  assertWithinLimit(tenantId, 'assets', usage(tenantId, 'assets') + newAssets.size);
 
   if (dryRun) return { dryRun: true, ...summary };
   if (parsed.rows.length === 0) throw badRequest('No valid rows to import', summary);

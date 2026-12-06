@@ -18,6 +18,7 @@
    derived from it when findings are refreshed (externalFindings), so a
    certificate that expires between two checks still raises its finding. */
 
+import { tenantHas } from '../plan';
 import crypto from 'crypto';
 import dnsp from 'dns/promises';
 import http from 'http';
@@ -401,6 +402,7 @@ export async function checkDomain(domainId: number, now = new Date()): Promise<{
 export async function runExternalJob(now = new Date()): Promise<number[]> {
   const tenants = new Set<number>();
   for (const { id, tenantId } of externalRepository.verifiedIds()) {
+    if (!tenantHas(tenantId, 'external')) continue;
     try {
       const r = await checkDomain(id, now);
       console.log(`[EXT] domain ${id}: ${r.status}, ${r.live}/${r.hosts} hosts live${r.error ? ` (${r.error})` : ''}`);

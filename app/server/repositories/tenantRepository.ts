@@ -1,9 +1,10 @@
+import type { Plan } from '../shared/plans';
 import { asc, eq, sql } from 'drizzle-orm';
 import { getDb } from '../db/client';
 import { channels, techStack, tenants, users, type TenantRow } from '../db/schema';
 
 export type TenantUpdate = Partial<Pick<TenantRow,
-  'name' | 'language' | 'timezone' | 'aiProvider' | 'aiModel' | 'aiKey' | 'aiBaseUrl' | 'active'
+  'name' | 'plan' | 'language' | 'timezone' | 'aiProvider' | 'aiModel' | 'aiKey' | 'aiBaseUrl' | 'active'
   | 'slaKevDays' | 'slaCriticalDays' | 'slaHighDays' | 'slaMediumDays' | 'slaLowDays'>>;
 
 const byName = sql`${tenants.name} COLLATE NOCASE`;
@@ -30,6 +31,7 @@ export const tenantRepository = {
       timezone: tenants.timezone,
       active: tenants.active,
       aiProvider: tenants.aiProvider,
+      plan: tenants.plan,
       createdAt: tenants.createdAt,
       users: sql<number>`(SELECT COUNT(*) FROM ${users} WHERE ${users.tenantId} = ${tenants.id})`,
       stack: sql<number>`(SELECT COUNT(*) FROM ${techStack} WHERE ${techStack.tenantId} = ${tenants.id})`,
@@ -40,7 +42,7 @@ export const tenantRepository = {
       .all();
   },
 
-  create(values: { name: string; language: 'en' | 'es'; timezone: string }): TenantRow {
+  create(values: { name: string; language: 'en' | 'es'; timezone: string; plan?: Plan }): TenantRow {
     return getDb().insert(tenants).values(values).returning().get();
   },
 

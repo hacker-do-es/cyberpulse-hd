@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { adminApi, type TenantSummary } from '@/services/hdApi';
+import { adminApi, type Plan, type TenantSummary } from '@/services/hdApi';
 import { useAuth, useCan } from '@/lib/auth';
 import SupportUsersPanel from './SupportUsersPanel';
 import { Panel, PageHeader, Field, Badge, EmptyState } from './ui';
@@ -54,6 +54,18 @@ export default function AdminTab({ onEnterTenant }: { onEnterTenant: () => void 
     }
   };
 
+  const setPlan = async (t: TenantSummary, plan: Plan) => {
+    if (plan === t.plan) return;
+    if (plan === 'free' && !window.confirm(tr('Move "{name}" to Free? Agents, GitHub, the external surface, the SLA, LinkedIn and AI stop; its data is kept.', { name: t.name }))) return;
+    try {
+      await adminApi.update(t.id, { plan });
+      await load();
+      await refresh();
+    } catch (err) {
+      notifyError(err);
+    }
+  };
+
   return (
     <div className="max-w-5xl mx-auto pb-12">
       <PageHeader title={tr("Companies")} subtitle={tr("Hacker-Do superadmin. Each company has its own stack, AI key, users and channels.")} />
@@ -70,6 +82,7 @@ export default function AdminTab({ onEnterTenant }: { onEnterTenant: () => void 
               <thead>
                 <tr className="text-left text-[10px] font-jetbrains uppercase tracking-[0.08em] text-text-tertiary bg-bg-elevated">
                   <th className="px-3 py-2 font-medium">{tr("Company")}</th>
+                  <th className="px-3 py-2 font-medium">{tr("Plan")}</th>
                   <th className="px-3 py-2 font-medium">{tr("Users")}</th>
                   <th className="px-3 py-2 font-medium">{tr("Stack")}</th>
                   <th className="px-3 py-2 font-medium">{tr("Channels")}</th>
@@ -88,6 +101,17 @@ export default function AdminTab({ onEnterTenant }: { onEnterTenant: () => void 
                         {me?.activeTenant?.id === t.id && <Badge tone="accent">{tr("Selected")}</Badge>}
                       </div>
                       <div className="text-[11px] text-text-tertiary">{t.timezone} · {t.language.toUpperCase()}</div>
+                    </td>
+                    <td className="px-3 py-2">
+                      <select
+                        aria-label={tr('Plan of {name}', { name: t.name })}
+                        className="bg-transparent border border-border-default rounded px-1.5 py-0.5 text-xs text-text-secondary cursor-pointer"
+                        value={t.plan}
+                        onChange={(e) => void setPlan(t, e.target.value as Plan)}
+                      >
+                        <option value="free">Free</option>
+                        <option value="full">Full</option>
+                      </select>
                     </td>
                     <td className="px-3 py-2 text-text-secondary">{t.counts.users}</td>
                     <td className="px-3 py-2 text-text-secondary">{t.counts.stack}</td>
@@ -120,7 +144,7 @@ export default function AdminTab({ onEnterTenant }: { onEnterTenant: () => void 
 }
 
 function CreateTenantDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (o: boolean) => void; onCreated: () => Promise<void> }) {
-  const empty = { name: '', language: 'es', timezone: 'Europe/Madrid', withAdmin: true, username: '', displayName: '', password: '' };
+  const empty = { name: '', language: 'es', timezone: 'Europe/Madrid', plan: 'full' as Plan, withAdmin: true, username: '', displayName: '', password: '' };
   const [f, setF] = useState(empty);
   const [busy, setBusy] = useState(false);
 
@@ -131,6 +155,7 @@ function CreateTenantDialog({ open, onOpenChange, onCreated }: { open: boolean; 
         name: f.name,
         language: f.language,
         timezone: f.timezone,
+        plan: f.plan,
         admin: f.withAdmin ? { username: f.username, password: f.password, displayName: f.displayName || undefined } : undefined,
       });
       toast.success(tr('Company {name} created', { name: f.name }));
@@ -154,6 +179,11 @@ function CreateTenantDialog({ open, onOpenChange, onCreated }: { open: boolean; 
         <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
           <Field label={tr("Company name")} htmlFor="nt-name">
             <Input id="nt-name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className={inputCls} required maxLength={100} />
+          </Field>
+          <Field label={tr("Plan")} htmlFor="nt-plan" hint={tr("Free: news, a hand-kept inventory (25 assets, 50 technologies), findings, one channel and one user per role. Full: everything.")}>
+            <select id="nt-plan" className={selectCls} value={f.plan} onChange={(e) => setF({ ...f, plan: e.target.value as Plan })}>
+              <option value="full">Full</option><option value="free">Free</option>
+            </select>
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={tr("Digest language")} htmlFor="nt-lang">

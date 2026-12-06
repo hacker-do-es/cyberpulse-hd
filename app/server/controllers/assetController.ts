@@ -1,3 +1,4 @@
+import { assertWithinLimit, usage } from '../services/plan';
 import type express from 'express';
 import { ASSET_CRITICALITIES, ASSET_TYPES, type AssetCriticality, type AssetRow, type AssetType } from '../db/schema';
 import { badRequest, conflict, idParam, isUniqueViolation, notFound, optStr, str, tenantOf } from '../lib/http';
@@ -130,6 +131,7 @@ export const assetController = {
     const values = parseAssetValues(req.body);
     const ids = stackItemIdsOf(req.body);
     const versions = stackVersionsOf(req.body);
+    assertWithinLimit(tid, 'assets', usage(tid, 'assets') + 1);
     const row = save(() => assetRepository.create(tid, values));
     if (ids) assetRepository.setStackItems(row.id, tid, ids, versions);
     res.status(201).json({ item: assetItem(row, assetRepository.stackItemsByAsset(tid).get(row.id) ?? [], assetRepository.versionsByAsset(tid).get(row.id)) });
@@ -257,6 +259,7 @@ export const assetController = {
     const id = idParam(req);
     const asset = assetRepository.findInTenant(id, tid);
     if (!asset) throw notFound('Asset not found');
+    if (asset.retiredAt) assertWithinLimit(tid, 'assets', usage(tid, 'assets') + 1);
     if (!assetRepository.reactivate(id, tid)) throw conflict('The asset is not retired');
     audit({ action: 'asset.reactivate', detail: `#${id} "${asset.name}"`, tenantId: tid, userId: req.auth?.user.id ?? null, username: req.auth?.user.username ?? null, ip: req.ip ?? null });
     await refreshFindings(tid);

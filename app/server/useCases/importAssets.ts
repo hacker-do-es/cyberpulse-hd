@@ -1,3 +1,4 @@
+import { assertWithinLimit, usage } from '../services/plan';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { getDb } from '../db/client';
 import { assets, stackItemAssets, type AssetRow } from '../db/schema';
@@ -91,6 +92,10 @@ export function importAssets(tenantId: number, csv: string, mode: 'merge' | 'rep
       technologies: r.technologies,
     })),
   };
+
+  /* The plan's cap counts active assets: deleting retired ones frees nothing. */
+  const active = usage(tenantId, 'assets');
+  assertWithinLimit(tenantId, 'assets', active - toDelete.filter((a) => !a.retiredAt).length + toCreate.length);
 
   if (dryRun) return { dryRun: true, ...summary };
   if (parsed.rows.length === 0) throw badRequest('No valid rows to import', summary);

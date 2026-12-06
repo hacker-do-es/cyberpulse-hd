@@ -1,4 +1,7 @@
 import type { ReactNode } from 'react';
+import { Lock } from 'lucide-react';
+import type { PlanFeature } from '@/services/hdApi';
+import { tr } from '@/lib/i18n';
 
 /* Small shared building blocks for the Hacker-Do management screens. */
 
@@ -68,3 +71,39 @@ export function EmptyState({ children }: { children: ReactNode }) {
   );
 }
 
+
+/* A part of the full plan the company does not have: what it does and how
+   to get it. `page` fills a whole tab; otherwise it sits inside a section. */
+const PLAN_PITCH: Record<PlanFeature, { title: string; text: string }> = {
+  agents: { title: 'Inventory agents', text: 'Agents on Windows and Linux report installed software and containers on their own, so the inventory and its findings stay current without editing by hand.' },
+  github: { title: 'GitHub', text: 'Connect GitHub to bring in every repository with its dependencies and Dependabot alerts, synced every day.' },
+  external: { title: 'External surface', text: 'Watch your verified domains from the outside: exposed hosts, certificates, security headers and email records, checked every day.' },
+  sla: { title: 'Remediation SLA', text: 'Deadlines per risk priority, overdue reminders in the digests and compliance metrics.' },
+  linkedin: { title: 'LinkedIn', text: 'Publish posts to LinkedIn, with a review queue and channels that publish on a schedule.' },
+  ai: { title: 'AI', text: 'Use your own AI provider (Anthropic or OpenAI) to write posts and summaries.' },
+};
+
+export const UPGRADE_CONTACT = 'contacto@hacker-do.es';
+
+export function FullPlanNotice({ feature, page = false }: { feature: PlanFeature; page?: boolean }) {
+  const pitch = PLAN_PITCH[feature];
+  const body = (
+    <>
+      <div className="flex items-center gap-2">
+        <Lock size={page ? 20 : 14} className="text-accent shrink-0" />
+        <span className={`font-semibold text-text-primary ${page ? 'font-rajdhani text-xl tracking-wide' : 'text-sm'}`}>
+          {tr(pitch.title)} · {tr('Full plan')}
+        </span>
+      </div>
+      <p className={`text-text-secondary ${page ? 'text-sm max-w-md' : 'text-xs'}`}>{tr(pitch.text)}</p>
+      <p className={`text-text-tertiary ${page ? 'text-sm' : 'text-xs'}`}>
+        {tr('To move to Full, write to')}{' '}
+        <a className="text-accent hover:underline" href={`mailto:${UPGRADE_CONTACT}?subject=CyberPulse%20Full`}>{UPGRADE_CONTACT}</a>
+      </p>
+    </>
+  );
+  if (page) {
+    return <div className="h-full flex flex-col items-center justify-center text-center gap-3 px-4 [&>div]:justify-center">{body}</div>;
+  }
+  return <div className="rounded-lg border border-border-default bg-bg-card p-4 space-y-2">{body}</div>;
+}

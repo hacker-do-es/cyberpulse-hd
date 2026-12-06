@@ -8,6 +8,7 @@ import { CSV_TEMPLATE, stackKey, toStackCsv } from '../services/csv';
 import { tenantRepository } from '../repositories/tenantRepository';
 import { getAllTenantsStackNews, getStackNewsWithAssets } from '../services/stackNews';
 import { importStack } from '../useCases/importStack';
+import { assertWithinLimit } from '../services/plan';
 
 type AssetWithVersion = AssetRef & { version?: string | null };
 
@@ -85,6 +86,7 @@ export const stackController = {
     const tid = tenantOf(req);
     const values = parseStackValues(req.body, tid);
     const assetIds = assetIdsOf(req.body, tid);
+    assertWithinLimit(tid, 'stack', stackRepository.count(tid) + 1);
     const row = stackRepository.create(tid, values);
     if (assetIds) assetRepository.setLinks(row.id, assetIds);
     res.status(201).json({ item: stackItem(row, withVersions(tid).get(row.id) ?? []) });

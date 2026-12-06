@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { ROLES, type Role } from '../shared/permissions';
+import { PLANS } from '../shared/plans';
 import { sqliteTable, integer, real, text, index, uniqueIndex, primaryKey, check, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 
 /* Single source of truth for the database structure. Changes here are turned
@@ -81,6 +82,9 @@ export const tenants = sqliteTable('tenants', {
   slaHighDays: integer('sla_high_days').default(30),
   slaMediumDays: integer('sla_medium_days').default(90),
   slaLowDays: integer('sla_low_days'),
+  /* What the company pays for (shared/plans.ts). Self-service sign-ups
+     start on free; companies created by Hacker-Do choose. */
+  plan: text('plan', { enum: PLANS }).notNull().default('free'),
   active: integer('active', { mode: 'boolean' }).notNull().default(true),
   createdAt: text('created_at').default(now),
 }, (t) => [
@@ -88,6 +92,7 @@ export const tenants = sqliteTable('tenants', {
   uniqueIndex('tenants_name_nocase').on(sql`lower(${t.name})`),
   check('tenants_ai_provider_check', sql`${t.aiProvider} IN ('none', 'anthropic', 'openai')`),
   check('tenants_language_check', sql`${t.language} IN ('en', 'es')`),
+  check('tenants_plan_check', sql`${t.plan} IN ('free', 'full')`),
 ]);
 
 /* Roles and what each may do live in shared/permissions.ts. */

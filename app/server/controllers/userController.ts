@@ -1,3 +1,4 @@
+import { assertRoleSeat } from '../services/plan';
 import type express from 'express';
 import { getDb } from '../db/client';
 import type { UserRow } from '../db/schema';
@@ -51,6 +52,7 @@ export const userController = {
     if (!isCompanyRole(role)) throw badRequest(ROLE_ERROR);
     const weak = validatePasswordStrength(password);
     if (weak) throw badRequest(weak);
+    assertRoleSeat(tenantOf(req), role);
     try {
       const id = await createUser({ username, password, role, tenantId: tenantOf(req), displayName: optStr(displayName, 80) });
       res.status(201).json({ user: userOut(userRepository.findById(id)!) });
@@ -67,6 +69,7 @@ export const userController = {
     if (role !== undefined) {
       if (!isCompanyRole(role)) throw badRequest(ROLE_ERROR);
       if (role !== 'admin') guardLastAdmin(req, user);
+      if (role !== user.role) assertRoleSeat(user.tenantId!, role, user.id);
     }
     if (active === false && user.id === req.auth!.user.id) throw conflict('You cannot disable your own account');
     if (active === false) guardLastAdmin(req, user);
