@@ -1,10 +1,12 @@
 <p align="center">
-  <img src="app/public/hackerdo-logo.png" alt="Hacker-Do" height="72" />
+  <img src="app/public/cyberpulse-logo.png" alt="CyberPulse" height="160" />
 </p>
 
 <h1 align="center">Hacker-Do CyberPulse</h1>
 
-<p align="center">Inteligencia de amenazas a la medida del stack tecnológico y los activos de cada cliente, entregada en Slack, Rocket.Chat, Telegram, Discord, email o LinkedIn.</p>
+<p align="center">Inteligencia de amenazas y gestión de vulnerabilidades a la medida del stack tecnológico y los activos de cada cliente, priorizada por explotación real y entregada en Slack, Rocket.Chat, Telegram, Discord, email o LinkedIn.</p>
+
+<p align="center"><sub>By <a href="https://hacker-do.es"><img src="app/public/hackerdo-logo.png" alt="Hacker-Do" height="22" align="absmiddle" /></a></sub></p>
 
 <p align="center">
   <img src="docs/screenshots/news-feed.png" alt="Feed de noticias de Hacker-Do CyberPulse" width="900" />
@@ -16,28 +18,61 @@
 
 CyberPulse lee más de 100 fuentes de ciberseguridad (CISA, CERTs nacionales, fabricantes, medios especializados y bases de exploits) y cruza cada noticia con las tecnologías que usa cada cliente y con los activos que las corren. Cuando una noticia trae CVEs, los **verifica contra la versión instalada en cada activo** (CVE.org, NVD y OSV), así que solo avisa de lo que realmente afecta. A cada cliente le llega a sus canales un resumen periódico agrupado por la criticidad de los activos afectados, con un resumen ejecutivo escrito por IA (Claude u OpenAI).
 
-El inventario se mantiene solo: un **agente de inventario** para Linux y Windows reporta cada día el sistema operativo, los paquetes y programas instalados y los contenedores Docker en ejecución, y CyberPulse actualiza los activos y sus versiones sin CSV.
+Cada vulnerabilidad confirmada en un activo se convierte en un **hallazgo** con una prioridad que combina la gravedad (CVSS), la probabilidad de explotación (**CISA KEV** y **EPSS**) y la criticidad del activo, con estados de remediación, responsables, **plazos de SLA** y un **informe mensual en PDF**.
 
-Es una plataforma **multiempresa**: Hacker-Do da de alta a cada cliente como una empresa, y cada una tiene su propio stack, sus activos, su API key de IA, sus canales y sus horarios, completamente aislados del resto.
+El inventario se mantiene solo: un **agente de inventario** para Linux y Windows reporta cada día el sistema operativo, los paquetes y programas instalados y los contenedores Docker en ejecución; la **integración con GitHub** lee las dependencias de cada repositorio y las alertas de Dependabot; y la **superficie externa** revisa desde internet los dominios de la empresa.
+
+Es una plataforma **multiempresa**: cada cliente es una empresa con su propio stack, sus activos, su API key de IA, sus canales y sus horarios, completamente aislados del resto. Las empresas se crean de dos maneras: Hacker-Do las da de alta, o el propio cliente **se registra gratis** desde la página de login (plan Free) y después pasa al plan Full.
 
 ### Flujo de trabajo
 
-1. **Hacker-Do crea la empresa** y su primer usuario administrador.
-2. **El cliente carga sus tecnologías y sus activos**: instalando el agente en sus servidores y PCs, a mano o importando CSV (por ejemplo, el resultado de un escaneo de superficie de ataque).
+1. **Se crea la empresa** y su primer administrador: la da de alta Hacker-Do, o el cliente se registra desde el login y confirma su email.
+2. **El cliente carga sus tecnologías y sus activos**: instalando el agente en sus servidores y PCs, conectando GitHub, a mano o importando CSV (por ejemplo, el resultado de un escaneo de superficie de ataque).
 3. **Configura uno o más canales** (Slack, Rocket.Chat, Telegram, Discord, email o LinkedIn) con su horario, severidad mínima y, opcionalmente, criticidad mínima de los activos.
-4. **CyberPulse envía el digest** en cada horario, solo con las vulnerabilidades nuevas confirmadas para las versiones instaladas (o con todas las noticias del stack, si el canal lo prefiere). Si no hay nada nuevo, no envía nada.
+4. **CyberPulse envía el digest** en cada horario, solo con las vulnerabilidades nuevas confirmadas para las versiones instaladas (o con todas las noticias del stack, si el canal lo prefiere), y un **aviso urgente** cuando aparece una vulnerabilidad explotada activamente (KEV). Si no hay nada nuevo, no envía nada.
+5. **El equipo gestiona los hallazgos** en **Gestión de riesgos**: prioriza, asigna, marca en curso, acepta el riesgo o lo descarta, y sigue los plazos de SLA.
 
-> Las capturas de este README son de la misma versión desplegada en `cyberpulse.hacker-do.es`, con una empresa de demostración ("Demo Corp") y feeds reales; no contienen datos de clientes.
+> Las capturas de este README son de la misma versión desplegada en `cyberpulse.hacker-do.es`, ejecutada en local con una empresa ficticia ("Acme Industrial") y datos reales de feeds, CVE, KEV y EPSS; no contienen datos de clientes.
+
+## Planes
+
+| | **Free** | **Full** |
+|---|---|---|
+| Noticias, My Stack y verificación de CVE por versión | ✓ | ✓ |
+| Hallazgos priorizados con KEV y EPSS, estados y responsables | ✓ | ✓ |
+| Inventario a mano o por CSV, SBOM, fin de vida | hasta 25 activos y 50 tecnologías | sin límite |
+| Canales de entrega | 1 | sin límite |
+| Usuarios | 1 admin, 1 operador y 1 lector | sin límite |
+| Agentes de inventario (Linux y Windows) | | ✓ |
+| Integración con GitHub (dependencias y Dependabot) | | ✓ |
+| Superficie externa | | ✓ |
+| Plazos de SLA de remediación | | ✓ |
+| LinkedIn | | ✓ |
+| Proveedor de IA propio | | ✓ |
+
+Las empresas que se registran solas empiezan en **Free**; las que crea Hacker-Do, en **Full**. El superadmin cambia el plan desde **Companies**. Lo que no incluye el plan se ve con un candado y un aviso para pasar a Full, y el servidor lo rechaza igual (403 con código `PLAN_REQUIRED` o `PLAN_LIMIT`): no depende de ocultar botones. Los procesos automáticos (sincronización con GitHub, superficie externa, canales de LinkedIn) se saltean las empresas Free. Una empresa que baja de Full a Free conserva lo que tiene: puede editar y borrar, pero no crecer por encima de los límites. Todo está definido en un único archivo (`app/server/shared/plans.ts`) que usan el servidor y la interfaz.
 
 ## Recorrido por la aplicación
 
-La interfaz está en **español e inglés** (selector de idioma arriba a la derecha). Las solapas son: **News Feed**, **My Stack**, **Technologies**, **Assets**, **Agents**, **Generate Post**, **History**, **Channels**, **Settings** y, para el superadmin, **Companies** y **Logs**. Cada usuario ve solo las solapas y los botones que su rol le permite. En pantallas de menos de ~1760 px solo la solapa activa muestra su nombre; el resto muestra el ícono, con el nombre al pasar el mouse.
+La interfaz está en **español e inglés** (selector de idioma arriba a la derecha). Las solapas son: **News Feed**, **My Stack**, **Risk** (Gestión de riesgos), **Technologies**, **Assets**, **External surface**, **Agents**, **GitHub**, **Generate Post**, **History**, **Channels**, **Settings** y, para el superadmin, **Companies** y **Logs**. Cada usuario ve solo las solapas y los botones que su rol le permite. En pantallas de menos de ~1760 px solo la solapa activa muestra su nombre; el resto muestra el ícono, con el nombre al pasar el mouse.
 
 ### Acceso seguro
 
 <p align="center"><img src="docs/screenshots/login.png" alt="Pantalla de login" width="820" /></p>
 
-Cada usuario entra con su usuario y contraseña, con 2FA opcional (Google o Microsoft Authenticator, 1Password…). Tras 5 intentos fallidos (contraseña o código 2FA) la cuenta se bloquea 15 minutos, también si los intentos llegan en paralelo. Hay cinco roles:
+Cada usuario entra con su usuario o su email confirmado y su contraseña, con 2FA opcional (Google o Microsoft Authenticator, 1Password…). Tras 5 intentos fallidos (contraseña o código 2FA) la cuenta se bloquea 15 minutos, también si los intentos llegan en paralelo.
+
+<p align="center"><img src="docs/screenshots/signup.png" alt="Registro gratis" width="620" /></p>
+
+Si la instalación tiene configurado el correo de cuentas (ver [Registro y recuperación](#registro-y-recuperación-opcional)), la página de login suma:
+
+- **Crear una cuenta gratis:** nombre de la empresa, nombre, email y contraseña. Se crea una empresa en plan Free con esa persona como admin, y le llega un email para confirmar la dirección (el enlace vale 24 horas). Hasta confirmarla no puede entrar; las cuentas sin confirmar se borran a los 7 días, con su empresa.
+- **¿Olvidaste tu contraseña?:** un enlace de un solo uso, válido 1 hora, a la dirección confirmada de la cuenta. Al cambiarla se cierran todas las sesiones y se levanta un bloqueo.
+- **Email de recuperación:** cualquier usuario puede agregar o cambiar su email desde **My account** (pide la contraseña actual y confirmar la dirección nueva).
+
+Las respuestas nunca revelan si un email tiene cuenta: registrarse con una dirección que ya existe responde lo mismo y manda a esa dirección un aviso con el enlace para recuperar la contraseña. Los enlaces se guardan solo como hash SHA-256, sirven una vez y vencen. El formulario tiene un campo trampa para bots y un límite de pedidos por IP.
+
+Hay cinco roles:
 
 | Rol | Puede |
 |---|---|
@@ -68,6 +103,31 @@ Se puede filtrar por veredicto, por tecnología, por activo (ordenados por criti
 
 El cruce exige coincidencia de palabra completa: "Go" no coincide con "governments", y los nombres ambiguos (Chrome, Windows, Office…) necesitan contexto. El fabricante suma relevancia, pero por sí solo no alcanza para una coincidencia.
 
+### Gestión de riesgos
+
+<p align="center"><img src="docs/screenshots/risk.png" alt="Gestión de riesgos" width="820" /></p>
+
+La solapa **Risk** ("Gestión de riesgos") reúne todos los **hallazgos** de la empresa: cada vulnerabilidad confirmada en un activo, venga de una noticia verificada, de un paquete revisado con OSV, de una alerta de Dependabot, de un producto en **fin de vida** o de la superficie externa. Arriba muestra cuántos hay abiertos por prioridad, cuántos están en el catálogo **KEV** de CISA (explotados activamente) y cuántos están fuera de SLA.
+
+Cada hallazgo tiene una **puntuación de riesgo** de 0 a 100:
+
+```
+riesgo = 100 × impacto (CVSS / 10) × probabilidad × peso del activo
+```
+
+- **Probabilidad:** 1,0 si está en KEV; si no, según [EPSS](https://www.first.org/epss/) (≥ 50 %: 0,9; ≥ 10 %: 0,7; ≥ 1 %: 0,45; menos: 0,25; sin dato: 0,35).
+- **Peso del activo:** criticidad alta 1,0, media 0,7, baja 0,4.
+- **Prioridad:** crítica desde 70, alta desde 40, media desde 20. Un KEV nunca baja de alta, y en un activo crítico es siempre crítica. Un CVE de paquete de distribución que el fabricante considera menor y que todavía no tiene parche baja a prioridad baja (si no es KEV), y se puede filtrar por "con arreglo disponible" o "sin arreglo".
+
+El catálogo KEV y las puntuaciones EPSS se descargan cada día; los hallazgos se recalculan cada hora y enseguida después de cada reporte de agente, sincronización con GitHub o cambio en el inventario.
+
+**Remediación:**
+
+- **Estados:** abierto, en curso, riesgo aceptado (solo el admin, con vencimiento opcional: al vencer vuelve a abrirse) y falso positivo. Cada cambio admite una nota y un **responsable**, y queda en el historial del hallazgo. Se pueden cambiar muchos a la vez.
+- **SLA (plan Full):** plazo por prioridad, configurable (por defecto KEV 7 días, crítica 15, alta 30, media 90, baja sin plazo), con los vencidos marcados y una sección "Fuera de SLA de remediación" en los digests.
+- **Activos retirados:** un activo dado de baja (a mano, con motivo, o por el agente cuando un contenedor deja de existir) cierra sus hallazgos con ese motivo; si vuelve a reportar, se reactiva.
+- **Informe mensual en PDF:** se descarga desde la solapa eligiendo el mes (hallazgos nuevos y resueltos, abiertos por prioridad, KEV, cumplimiento de SLA y tendencia), y los canales de email pueden recibirlo solos el día 1 de cada mes.
+
 ### Tecnologías
 
 <p align="center"><img src="docs/screenshots/technologies.png" alt="Gestión de tecnologías" width="820" /></p>
@@ -92,6 +152,9 @@ En **Assets** se registran los servidores, equipos, aplicaciones y servicios del
 - **Fusionar duplicados:** cuando el agente da de alta un activo que ya estaba cargado a mano, CyberPulse sugiere la fusión (mismo hostname, nombre igual al hostname, nombre parecido o notas que mencionan el contenedor). También se pueden marcar varios activos y fusionarlos: un diálogo deja elegir campo por campo qué valor conservar, se unen las tecnologías y versiones, y el activo resultante sigue recibiendo los reportes del agente.
 - **Importación CSV** con vista previa: modo *agregar y actualizar* (cruza por nombre) o *reemplazar todos* (lista antes de confirmar los que se van a borrar). Avisa de filas inválidas y de tecnologías que no están en el stack.
 - **Exportación CSV** en el mismo formato, para editar en Excel y volver a importar.
+- **SBOM:** cada activo (o la empresa entera) se descarga como SBOM CycloneDX 1.5, con purl y CPE de cada componente.
+- **Fin de vida:** CyberPulse consulta cada día [endoflife.date](https://endoflife.date) para unos 50 productos (sistemas operativos, lenguajes, bases de datos, servidores web…) y marca como hallazgo cada versión instalada que ya no recibe parches.
+- **Retirar y reactivar:** un activo fuera de servicio se retira con un motivo (también sus contenedores) en lugar de borrarlo, y conserva su historial.
 
 Los nombres de los activos describen la superficie de ataque del cliente, así que se tratan como dato sensible: nunca se envían al proveedor de IA ni a LinkedIn, y los digests solo los incluyen en los canales donde se active.
 
@@ -125,6 +188,26 @@ Con cada reporte CyberPulse:
 
 Los paquetes de Debian, Ubuntu y Alpine se verifican además con [OSV](https://osv.dev) usando la versión exacta de la distribución, que incluye los parches retroportados.
 
+### GitHub (plan Full)
+
+En **GitHub** el admin conecta la organización con un token fine-grained de solo lectura (o una GitHub App). Cada día, o con **Sincronizar ahora**, CyberPulse recorre los repositorios y:
+
+- Crea un activo de tipo `repository` por repositorio.
+- Lee las **dependencias directas** de los manifiestos (npm, PyPI, Go, Composer, Cargo, RubyGems, Maven, NuGet, Dockerfile y compose, versiones de Node y Python, workflows) y las agrega al stack con su versión; las de desarrollo se ignoran. Las verifica con OSV.
+- Importa las **alertas abiertas de Dependabot** como hallazgos.
+
+Los forks y los repositorios archivados se pueden incluir o no, y una dependencia que desaparece de dos sincronizaciones seguidas se da de baja.
+
+### Superficie externa (plan Full)
+
+**External surface** muestra lo que cualquiera ve desde internet de los dominios de la empresa, sin escanear puertos. Para agregar un dominio hay que probar que es propio con un registro TXT. Una vez por día, o con **Revisar ahora**:
+
+- Descubre los hosts en los registros públicos de certificados ([crt.sh](https://crt.sh)), en los hostnames de los activos y en el dominio y `www`.
+- Revisa solo los hosts con IP pública: certificado (vencido, por vencer en menos de 21 días, no confiable), HTTPS y redirección, HSTS y cabeceras de seguridad, versiones expuestas en los banners (y su fin de vida), entornos de desarrollo publicados y subdominios que se podrían tomar (*takeover*).
+- Por dominio: SPF, DMARC y CAA.
+
+Cada problema se convierte en un hallazgo en Gestión de riesgos. Si el registro TXT desaparece, el dominio deja de revisarse.
+
 ### Verificación de CVE
 
 Cada 20 minutos CyberPulse descarga los CVE que mencionan las noticias del stack desde [CVE.org](https://www.cve.org) y [NVD](https://nvd.nist.gov) (más rápido con `NVD_API_KEY`), los guarda y calcula el veredicto de cada activo comparando su versión con los rangos afectados de cada producto. Los paquetes de distribución se revisan con OSV una vez por día y después de cada reporte de agente. El veredicto se ve en My Stack y decide qué llega a los canales.
@@ -147,6 +230,8 @@ Para todos:
 - **Horario:** diario, días hábiles, semanal, días a elección a una hora fija, o cada N horas, siempre en la zona horaria de la empresa (con cambio de horario incluido).
 - **Severidad mínima** y **máximo de artículos** por envío.
 - **Solo vulnerabilidades confirmadas** (activado por defecto): el canal recibe únicamente los CVE verificados como afectados para las versiones instaladas, con la versión que los corrige. Las noticias que no se pueden verificar no se envían. Desactivado, el canal recibe todas las noticias del stack. No aplica a LinkedIn.
+- **Hallazgos y avisos urgentes:** opción para incluir los hallazgos nuevos del período y para mandar un aviso inmediato, fuera de horario, cuando aparece una vulnerabilidad explotada activamente (KEV) en un activo.
+- **Informe mensual** (canales de email): el PDF del mes anterior como adjunto, el día 1 a las 08:00 de la zona horaria de la empresa.
 - **Activos afectados:** opción para listar debajo de cada noticia los activos que afecta, con hostname e IP (por ejemplo `WEB01 · web01.example.com · 10.0.2.11 (alta)`), **apagada por defecto**, y opción para enviar solo las noticias que afecten activos de una criticidad mínima. Nunca disponible en LinkedIn.
 - **Cabecera y pie personalizados** (con `{company}` y `{count}`), para que el mensaje lleve la identidad del cliente.
 - Botones **Test** (mensaje de prueba) y **Send now**, más el **historial de envíos** de cada canal.
@@ -169,11 +254,11 @@ LinkedIn es una integración, así que la gestionan los admins: cada admin conec
 
 ### Settings
 
-Para los admins: **idioma del digest** (español o inglés), **zona horaria** de la empresa, **proveedor de IA** con su API key (se guarda cifrada y nunca vuelve al navegador; también acepta APIs compatibles con OpenAI) y los **usuarios** de la empresa con su rol (admin, operador o lector).
+Para los admins: **idioma del digest** (español o inglés), **zona horaria** de la empresa, **plazos de SLA**, **proveedor de IA** con su API key (se guarda cifrada y nunca vuelve al navegador; también acepta APIs compatibles con OpenAI) y los **usuarios** de la empresa con su rol (admin, operador o lector).
 
 ### Companies (superadmin)
 
-Alta, renombrado, desactivación y borrado de empresas (el borrado pide escribir el nombre), entrada a cualquiera de ellas, y el panel **Support users** para crear, desactivar o borrar las cuentas de soporte de Hacker-Do y resetear su contraseña o 2FA.
+Alta, renombrado, desactivación y borrado de empresas (el borrado pide escribir el nombre), **plan** de cada una (Free o Full), entrada a cualquiera de ellas, y el panel **Support users** para crear, desactivar o borrar las cuentas de soporte de Hacker-Do y resetear su contraseña o 2FA.
 
 ### Logs (superadmin y soporte)
 
@@ -197,6 +282,21 @@ Por defecto el puerto solo escucha en `127.0.0.1`; publicalo detrás de un rever
 Para la verificación de CVE conviene pedir una API key gratuita de [NVD](https://nvd.nist.gov/developers/request-an-api-key) y ponerla en `NVD_API_KEY`: sin ella NVD admite una consulta cada 6,5 segundos; con ella, una cada 0,7.
 
 La base de datos se migra sola al arrancar, dejando antes una copia `cyberpulse.pre-migration-<fecha>.db`. Una base creada por versiones anteriores (esquema v10) se convierte automáticamente la primera vez, dejando una copia `cyberpulse.pre-drizzle-<fecha>.db`.
+
+### Registro y recuperación (opcional)
+
+Para que los clientes puedan crear su cuenta gratis y recuperar la contraseña, CyberPulse necesita una cuenta SMTP propia desde la que mandar los emails (por ejemplo, una cuenta de Gmail con contraseña de aplicación que envía como el alias de la empresa):
+
+| Variable | Uso |
+|---|---|
+| `CYBERPULSE_MAIL_HOST` / `_PORT` / `_SECURITY` | Servidor SMTP, puerto (587 por defecto) y `starttls` o `tls`. |
+| `CYBERPULSE_MAIL_USER` / `_PASSWORD` | Credenciales de la cuenta. |
+| `CYBERPULSE_MAIL_FROM` / `_FROM_NAME` | Remitente (por defecto, el usuario) y nombre visible. |
+| `CYBERPULSE_PUBLIC_URL` | Dirección pública de la instalación: los enlaces de los emails apuntan ahí, y el logo de los emails se sirve desde ahí. |
+| `CYBERPULSE_SIGNUP=open` | Muestra **Crear una cuenta gratis** en el login. Sin esta variable solo funciona la recuperación de contraseña. |
+| `CYBERPULSE_RATE_ACCOUNT` | Pedidos de registro, reenvío, recuperación y cambio de email por IP y por hora (10 por defecto). |
+
+Los emails (confirmación, recuperación, nuevo email y "ya tenés una cuenta") salen en el idioma de la empresa, con el logo y los colores de la aplicación.
 
 ### LinkedIn (opcional)
 
@@ -287,6 +387,8 @@ FW-PERIMETRO,firewall,high,prod,fw01.example.local,10.0.0.1|203.0.113.10,Fortine
 - Secretos de empresa (API keys de IA, URLs de webhook, tokens de Telegram y LinkedIn, contraseñas SMTP, semillas TOTP) cifrados con AES-256-GCM; en producción el servidor no arranca sin `CYBERPULSE_SECRET`.
 - Aislamiento por empresa aplicado en cada consulta del backend (`tenant_id`), incluidos los vínculos entre activos y tecnologías, cubierto por tests end-to-end.
 - Permisos por rol definidos en un único mapa y aplicados en cada endpoint (no solo ocultando botones), con tests de rol × endpoint.
+- Planes aplicados en el servidor (guardas por funcionalidad y límites en cada alta, importación y cambio de rol), no solo en la interfaz.
+- Registro y recuperación sin enumeración de cuentas: las respuestas son iguales exista o no el email; los enlaces se guardan como hash SHA-256, son de un solo uso, vencen y se reclaman de forma atómica.
 - Tokens de los agentes guardados como hash SHA-256, con prefijo visible, vencimiento opcional, revocación y registro del último uso e IP. El endpoint de reportes solo acepta texto plano con un tamaño máximo y no ejecuta nada de lo que recibe.
 - Webhooks y SMTP con protección SSRF: solo `https` para webhooks, sin redirecciones, y resolución DNS propia que solo acepta direcciones unicast públicas (clasificadas con [ipaddr.js](https://github.com/whitequark/ipaddr.js) según los registros de IANA: se rechazan privadas, loopback, link-local y metadata de la nube, CGNAT, y formas IPv6 que esconden una IPv4 como NAT64 y 6to4). La conexión va a la IP ya validada.
 - El bloqueo de login y el anti-replay del 2FA se aplican con actualizaciones atómicas en la base, así que no se pueden esquivar con requests en paralelo.
@@ -301,7 +403,7 @@ FW-PERIMETRO,firewall,high,prod,fw01.example.local,10.0.0.1|203.0.113.10,Fortine
 cd app
 npm install
 npm run dev              # API en :3001 + Vite en :3000
-npm test                 # tests unitarios + end-to-end multiempresa
+npm test                 # tests unitarios + end-to-end multiempresa (planes, cuentas, roles)
 npm run typecheck:server
 npm run build
 ```
@@ -320,7 +422,8 @@ El servidor (`app/server/`) está organizado en capas; cada una depende solo de 
 | Servicios | `services/` | Lógica de negocio: autenticación, matcher de stack, verificación de CVE (`vuln/`: versiones, CVE.org/NVD, OSV, veredicto), inventario (`inventory/`: catálogo de paquetes y reportes), digest, scraper, proveedores de IA, webhooks, email, LinkedIn, CSV, logs, horarios |
 | Repositorios | `repositories/` | Todo el acceso a la base, un módulo por entidad, con el query builder de Drizzle |
 | Base de datos | `db/` | Esquema (`schema.ts`), conexión y migraciones |
-| Jobs | `jobs/` | Scrape programado, scheduler de canales, publicación de la cola de LinkedIn, descarga de CVE (cada 20 min), chequeo OSV (diario) y retención |
+| Jobs | `jobs/` | Scrape programado, scheduler de canales, publicación de la cola de LinkedIn, descarga de CVE (cada 20 min), chequeo OSV (diario), hallazgos (cada hora), KEV/EPSS y fin de vida (diarios), sincronización con GitHub, superficie externa, informe mensual, limpieza de cuentas sin confirmar y retención |
+| Planes | `shared/plans.ts` | Funcionalidades y límites de los planes Free y Full, usados por el servidor y por la interfaz |
 | Permisos | `shared/permissions.ts` | Roles y permisos, usados por las guardas de la API y por la interfaz |
 | Agentes | `agents/` | Scripts del agente de inventario (Linux y Windows), servidos por la API |
 
@@ -340,4 +443,4 @@ Node ejecuta todo el JavaScript en un solo hilo, así que el servidor evita trab
 
 ## Créditos y licencia
 
-Basado en [CyberPulse](https://github.com/safernandez666/CyberPulse) de **Santiago Fernández**, publicado bajo licencia MIT. Esta versión agrega la plataforma multiempresa, autenticación con 2FA y roles, activos con agentes de inventario, verificación de CVE por versión, canales (Slack, Rocket.Chat, Telegram, Discord, email y LinkedIn con cola de aprobación), programación, importación CSV, auditoría, interfaz en español e inglés, integración con Claude y la identidad de Hacker-Do, y rehace la integración con LinkedIn con conexión por usuario. Ver [`LICENSE`](LICENSE) y [`NOTICE`](NOTICE). La documentación original está en [`docs/upstream/`](docs/upstream/).
+Basado en [CyberPulse](https://github.com/safernandez666/CyberPulse) de **Santiago Fernández**, publicado bajo licencia MIT. Esta versión agrega la plataforma multiempresa con planes Free y Full y registro público, autenticación con 2FA y roles, activos con agentes de inventario, integración con GitHub, superficie externa, verificación de CVE por versión, gestión de riesgos con KEV, EPSS, SLA e informe mensual, SBOM y fin de vida, canales (Slack, Rocket.Chat, Telegram, Discord, email y LinkedIn con cola de aprobación), programación, importación CSV, auditoría, interfaz en español e inglés, integración con Claude y la identidad de Hacker-Do, y rehace la integración con LinkedIn con conexión por usuario. Ver [`LICENSE`](LICENSE) y [`NOTICE`](NOTICE). La documentación original está en [`docs/upstream/`](docs/upstream/).
