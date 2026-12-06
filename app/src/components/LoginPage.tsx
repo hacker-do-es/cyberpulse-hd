@@ -41,9 +41,9 @@ function TextField({ id, label, value, onChange, type = 'text', autoComplete, au
   );
 }
 
-function LinkButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+function LinkButton({ onClick, children, strong = false }: { onClick: () => void; children: ReactNode; strong?: boolean }) {
   return (
-    <button type="button" onClick={onClick} className="text-xs text-text-tertiary hover:text-accent cursor-pointer">
+    <button type="button" onClick={onClick} className={`text-xs hover:text-accent cursor-pointer ${strong ? 'text-text-primary font-semibold' : 'text-text-tertiary'}`}>
       {children}
     </button>
   );
@@ -220,7 +220,7 @@ export default function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
           ) : (
             <div className="mt-4 flex items-center justify-between gap-3">
               {options.recovery ? <LinkButton onClick={() => go('forgot')}>{tr('Forgot your password?')}</LinkButton> : <span />}
-              {options.signup && <LinkButton onClick={() => go('signup')}>{tr('Create a free account')}</LinkButton>}
+              {options.signup && <LinkButton strong onClick={() => go('signup')}>{tr('Create a free account')}</LinkButton>}
             </div>
           )}
         </form>
