@@ -327,11 +327,8 @@ export default function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
       <LanguageToggle className="absolute top-4 right-4" />
       <div className="relative w-full max-w-sm">
         <div className="flex flex-col items-center mb-8">
-          <img src="/hackerdo-logo.png" alt="Hacker-Do" width="202" height="72" className="h-[72px] w-auto" />
-          <span className="mt-3 font-orbitron text-lg font-bold tracking-[0.22em] text-text-primary">
-            CYBER<span className="text-accent">PULSE</span>
-          </span>
-          <span className="mt-1 text-[11px] font-jetbrains uppercase tracking-[0.12em] text-text-tertiary">
+          <img src="/cyberpulse-logo.png" alt="CyberPulse" width="440" height="422" className="h-[150px] w-auto" />
+          <span className="mt-2 text-[11px] font-jetbrains uppercase tracking-[0.12em] text-text-tertiary">
             {tr("Threat intel for your stack")}
           </span>
         </div>
@@ -343,9 +340,13 @@ export default function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
           {body}
         </div>
 
-        <p className="mt-6 text-center text-[11px] text-text-tertiary">
-          {tr("© Hacker-Do ·")} <a className="hover:text-accent" href="https://hacker-do.es" target="_blank" rel="noreferrer">{tr("hacker-do.es")}</a>
-        </p>
+        <a
+          href="https://hacker-do.es" target="_blank" rel="noreferrer"
+          className="mt-8 flex flex-col items-center gap-2 text-text-tertiary hover:text-text-secondary transition-colors"
+        >
+          <span className="text-[11px] font-jetbrains uppercase tracking-[0.14em]">By</span>
+          <img src="/hackerdo-logo.png" alt="Hacker-Do" width="269" height="96" className="h-10 w-auto" />
+        </a>
       </div>
     </div>
   );

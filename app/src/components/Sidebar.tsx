@@ -88,18 +88,13 @@ export default function Sidebar({ sources, onToggleSource, onToggleAll, onClose,
       {/* Logo Area */}
       <div className="px-6 py-6 border-b border-border-default">
         <div className="flex items-center justify-between">
-          <div className="flex flex-col gap-1.5">
-            <img
-              src="/hackerdo-logo.png"
-              alt="Hacker-Do"
-              width="135"
-              height="48"
-              className="h-9 w-auto self-start"
-            />
-            <span className="font-orbitron text-[13px] font-bold tracking-[0.18em] text-text-primary">
-              CYBER<span className="text-accent">PULSE</span>
-            </span>
-          </div>
+          <img
+            src="/cyberpulse-logo.png"
+            alt="CyberPulse"
+            width="440"
+            height="422"
+            className="h-[84px] w-auto"
+          />
           <button
             onClick={onClose}
             className="lg:hidden p-1.5 rounded-lg text-text-tertiary hover:text-text-primary hover:bg-bg-elevated transition-colors cursor-pointer"
@@ -344,6 +339,13 @@ export default function Sidebar({ sources, onToggleSource, onToggleAll, onClose,
             {tr("Total:")} {totalArticles} {tr("articles")}
           </span>
         </div>
+        <a
+          href="https://hacker-do.es" target="_blank" rel="noreferrer"
+          className="mt-4 pt-4 border-t border-border-default flex items-center gap-2.5 text-text-tertiary hover:text-text-secondary transition-colors"
+        >
+          <span className="text-[10px] font-jetbrains uppercase tracking-[0.14em]">By</span>
+          <img src="/hackerdo-logo.png" alt="Hacker-Do" width="269" height="96" className="h-7 w-auto" />
+        </a>
       </div>
     </aside>
   );
