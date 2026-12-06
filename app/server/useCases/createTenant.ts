@@ -14,10 +14,16 @@ export interface CreateTenantInput {
   /* Companies created by Hacker-Do default to full; sign-ups pass 'free'. */
   plan?: unknown;
   admin?: { username?: unknown; password?: unknown; displayName?: unknown } | null;
+  /* Self-service sign-up: the admin's (unverified) email. */
+  adminEmail?: string | null;
 }
 
 /* Creates a company and, optionally, its first admin, atomically. */
 export async function createTenant(input: CreateTenantInput): Promise<number> {
+  return (await createTenantWithAdmin(input)).tenantId;
+}
+
+export async function createTenantWithAdmin(input: CreateTenantInput): Promise<{ tenantId: number; adminId: number | null }> {
   const name = str(input.name, 100);
   if (!name) throw badRequest('Company name is required (max 100 characters)');
   const language = input.language ?? 'es';
@@ -28,7 +34,7 @@ export async function createTenant(input: CreateTenantInput): Promise<number> {
   if (!isPlan(plan)) throw badRequest('plan must be "free" or "full"');
 
   const admin = input.admin;
-  let adminValues: { username: string; passwordHash: string; displayName: string | null } | null = null;
+  let adminValues: { username: string; passwordHash: string; displayName: string | null; email: string | null } | null = null;
   if (admin) {
     if (typeof admin.username !== 'string' || !USERNAME_RE.test(admin.username)) {
       throw badRequest('Admin username: 3-64 characters, letters, digits and . _ @ -');
@@ -41,14 +47,15 @@ export async function createTenant(input: CreateTenantInput): Promise<number> {
       username: admin.username,
       passwordHash: await hashPassword(admin.password as string),
       displayName: optStr(admin.displayName, 80),
+      email: input.adminEmail ?? null,
     };
   }
 
   try {
     return getDb().transaction(() => {
       const tenant = tenantRepository.create({ name, language, timezone, plan });
-      if (adminValues) userRepository.create({ ...adminValues, role: 'admin', tenantId: tenant.id });
-      return tenant.id;
+      const admin = adminValues ? userRepository.create({ ...adminValues, role: 'admin', tenantId: tenant.id }) : null;
+      return { tenantId: tenant.id, adminId: admin?.id ?? null };
     });
   } catch (err) {
     if (isUniqueViolation(err)) {

@@ -112,14 +112,41 @@ export const users = sqliteTable('users', {
   failedLogins: integer('failed_logins').notNull().default(0),
   lockedUntil: text('locked_until'),
   lastLoginAt: text('last_login_at'),
+  /* Verified address for password recovery (sign-ups use it as username).
+     Set and unverified only on a self-service sign-up that has not clicked
+     its link yet: such an account cannot log in. */
+  email: text('email'),
+  emailVerifiedAt: text('email_verified_at'),
   createdAt: text('created_at').default(now),
 }, (t) => [
   /* Usernames are unique and matched regardless of case. */
   uniqueIndex('users_username_nocase').on(sql`lower(${t.username})`),
+  uniqueIndex('users_email_nocase').on(sql`lower(${t.email})`),
   index('idx_users_tenant').on(t.tenantId),
   check('users_role_check', sql`${t.role} IN ('superadmin', 'support', 'admin', 'operator', 'member')`),
   /* Platform roles (superadmin, support) belong to no company; everyone else to exactly one. */
   check('users_tenant_check', sql`(${t.role} IN ('superadmin', 'support') AND ${t.tenantId} IS NULL) OR (${t.role} NOT IN ('superadmin', 'support') AND ${t.tenantId} IS NOT NULL)`),
+]);
+
+/* Single-use links sent by email: confirm a sign-up, reset a password,
+   confirm a new address. Only the SHA-256 of the token is stored. */
+export const AUTH_TOKEN_PURPOSES = ['verify', 'reset', 'email'] as const;
+export type AuthTokenPurpose = (typeof AUTH_TOKEN_PURPOSES)[number];
+
+export const authTokens = sqliteTable('auth_tokens', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  purpose: text('purpose', { enum: AUTH_TOKEN_PURPOSES }).notNull(),
+  tokenHash: text('token_hash').notNull(),
+  /* The address being confirmed (verify, email). */
+  email: text('email'),
+  expiresAt: text('expires_at').notNull(),
+  usedAt: text('used_at'),
+  createdAt: text('created_at').default(now),
+}, (t) => [
+  uniqueIndex('auth_tokens_hash').on(t.tokenHash),
+  index('idx_auth_tokens_user').on(t.userId, t.purpose),
+  check('auth_tokens_purpose_check', sql`${t.purpose} IN ('verify', 'reset', 'email')`),
 ]);
 
 export const sessions = sqliteTable('sessions', {

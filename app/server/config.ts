@@ -24,6 +24,8 @@ export const config = {
   rateSend: int(process.env.CYBERPULSE_RATE_SEND, 10),
   /* Per IP, per 15 minutes. */
   rateLogin: int(process.env.CYBERPULSE_RATE_LOGIN, 20),
+  /* Account emails (sign-up, resend, forgot), per IP per hour. */
+  rateAccount: int(process.env.CYBERPULSE_RATE_ACCOUNT, 10),
   maxNews: int(process.env.CYBERPULSE_MAX_NEWS, 20000),
   sessionHours: int(process.env.CYBERPULSE_SESSION_HOURS, 12),
   scrapeCron: (process.env.SCRAPE_CRON || '').trim() || '*/15 * * * *',
@@ -90,4 +92,36 @@ export const flags = {
   cookieSecure: () => process.env.CYBERPULSE_COOKIE_SECURE,
   allowHttpWebhooks: () => process.env.CYBERPULSE_ALLOW_HTTP_WEBHOOKS === 'true',
   allowPrivateWebhooks: () => process.env.CYBERPULSE_ALLOW_PRIVATE_WEBHOOKS === 'true',
+};
+
+/* Account email (sign-up confirmation, password recovery), sent by the
+   platform itself, not by a company channel. Read lazily so tests can set it.
+
+   CYBERPULSE_MAIL_HOST / _PORT (587) / _SECURITY (starttls | tls) / _USER /
+   _PASSWORD / _FROM (address) / _FROM_NAME (CyberPulse): e.g. Gmail with an
+   app password and a verified "send as" address.
+   CYBERPULSE_PUBLIC_URL: where the links in those emails point.
+   CYBERPULSE_SIGNUP=open: anyone may create a free company (needs the mail
+   settings and the public URL). */
+export const accountMail = () => {
+  const host = (process.env.CYBERPULSE_MAIL_HOST || '').trim();
+  const user = (process.env.CYBERPULSE_MAIL_USER || '').trim();
+  const password = process.env.CYBERPULSE_MAIL_PASSWORD || '';
+  const fromAddress = (process.env.CYBERPULSE_MAIL_FROM || user).trim();
+  const publicUrl = (process.env.CYBERPULSE_PUBLIC_URL || '').trim().replace(/\/+$/, '');
+  const configured = Boolean(host && user && password && fromAddress && publicUrl);
+  return {
+    configured,
+    smtp: {
+      host,
+      port: int(process.env.CYBERPULSE_MAIL_PORT, 587),
+      security: (process.env.CYBERPULSE_MAIL_SECURITY || '').trim() === 'tls' ? 'tls' as const : 'starttls' as const,
+      user,
+      password,
+      fromAddress,
+      fromName: (process.env.CYBERPULSE_MAIL_FROM_NAME || 'CyberPulse').trim(),
+    },
+    publicUrl,
+    signupOpen: configured && (process.env.CYBERPULSE_SIGNUP || '').trim() === 'open',
+  };
 };

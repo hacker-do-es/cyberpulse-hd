@@ -9,7 +9,7 @@ const LOCK_MINUTES = 15;
 
 export type LoginResult =
   | { ok: true; user: SessionUser }
-  | { ok: false; status: number; error: string; totpRequired?: boolean };
+  | { ok: false; status: number; error: string; totpRequired?: boolean; code?: string };
 
 /* Password (+ TOTP when enabled) login with lockout: 5 failures of either
    kind lock the account for 15 minutes. Unknown usernames cost the same
@@ -40,6 +40,12 @@ export async function login(username: unknown, password: unknown, totp: unknown)
   };
 
   if (!(await verifyPassword(password, user.passwordHash))) return fail(generic);
+
+  /* A sign-up that has not clicked its confirmation link yet. */
+  if (user.email && !user.emailVerifiedAt) {
+    userRepository.releaseLoginAttempt(user.id);
+    return { ok: false, status: 403, error: 'Confirm your email first: open the link we sent you', code: 'EMAIL_UNVERIFIED' };
+  }
 
   if (!user.active || (user.tenantId !== null && !tenantActive)) {
     userRepository.releaseLoginAttempt(user.id);

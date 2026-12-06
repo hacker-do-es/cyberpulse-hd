@@ -52,7 +52,7 @@ export type PlanFeature = 'agents' | 'github' | 'external' | 'sla' | 'linkedin' 
 export type PlanLimit = 'assets' | 'stack' | 'channels' | 'usersPerRole';
 
 export interface Me {
-  user: { id: number; username: string; displayName: string | null; role: Role; totpEnabled: boolean };
+  user: { id: number; username: string; displayName: string | null; role: Role; totpEnabled: boolean; email: string | null };
   permissions: Permission[];
   tenants: Array<{ id: number; name: string; active: boolean }>;
   activeTenant: null | {
@@ -73,6 +73,14 @@ export const authApi = {
   login: (username: string, password: string, totp?: string) =>
     call<{ ok: true }>('POST', '/api/auth/login', { username, password, totp }),
   logout: () => call<{ ok: true }>('POST', '/api/auth/logout'),
+  options: () => call<{ signup: boolean; recovery: boolean }>('GET', '/api/auth/options'),
+  signup: (b: { company: string; name: string; email: string; password: string; language: string; website: string }) =>
+    call<{ ok: true }>('POST', '/api/auth/signup', b),
+  resendVerification: (email: string) => call<{ ok: true }>('POST', '/api/auth/resend-verification', { email }),
+  verify: (token: string) => call<{ ok: true; kind: 'signup' | 'email' }>('POST', '/api/auth/verify', { token }),
+  forgot: (email: string) => call<{ ok: true }>('POST', '/api/auth/forgot', { email }),
+  reset: (token: string, password: string) => call<{ ok: true }>('POST', '/api/auth/reset', { token, password }),
+  changeEmail: (email: string, currentPassword: string) => call<{ ok: true }>('POST', '/api/auth/email', { email, currentPassword }),
   setActiveTenant: (tenantId: number | null) => call<{ ok: true }>('POST', '/api/auth/active-tenant', { tenantId }),
   changePassword: (currentPassword: string, newPassword: string) =>
     call<{ ok: true }>('POST', '/api/auth/password', { currentPassword, newPassword }),

@@ -13,6 +13,10 @@ import {
   sessionCookieOptions, setUserPassword, startTotpEnrolment,
 } from '../services/auth/userService';
 import { login } from '../useCases/login';
+import {
+  requestEmailChange, requestPasswordReset, resendVerification, resetPassword, signup, signupEnabled, verifyEmail,
+} from '../useCases/accounts';
+import { accountMail } from '../config';
 import { ROLE_PERMISSIONS, isPlatformRole } from '../shared/permissions';
 
 const TOTP_ISSUER = 'Hacker-Do CyberPulse';
@@ -32,11 +36,54 @@ export const authController = {
       if (!(result.totpRequired && result.status === 401 && result.error === 'Two-factor code required')) {
         audit({ action: 'auth.login', detail: `failed: ${result.error}`, level: 'warn', username: tried, ip: req.ip ?? null });
       }
-      return res.status(result.status).json({ error: result.error, totpRequired: result.totpRequired ?? false });
+      return res.status(result.status).json({ error: result.error, totpRequired: result.totpRequired ?? false, ...(result.code ? { code: result.code } : {}) });
     }
     audit({ action: 'auth.login', detail: 'ok', userId: result.user.id, username: result.user.username, tenantId: result.user.tenantId ?? null, ip: req.ip ?? null });
     res.cookie(SESSION_COOKIE, createSession(result.user), sessionCookieOptions(req));
     res.json({ ok: true });
+  },
+
+  /* What the login screen may offer. */
+  options(_req: express.Request, res: express.Response) {
+    res.json({ signup: signupEnabled(), recovery: accountMail().configured });
+  },
+
+  async signup(req: express.Request, res: express.Response) {
+    const b = req.body ?? {};
+    await signup(b);
+    audit({ action: 'auth.signup', detail: `company="${String(b.company ?? '').slice(0, 100)}"`, username: typeof b.email === 'string' ? b.email.trim().slice(0, 254) : null, ip: req.ip ?? null });
+    /* The same answer whether the address was new or not. */
+    res.status(202).json({ ok: true });
+  },
+
+  async resendVerification(req: express.Request, res: express.Response) {
+    await resendVerification(req.body?.email);
+    res.status(202).json({ ok: true });
+  },
+
+  verify(req: express.Request, res: express.Response) {
+    const r = verifyEmail(req.body?.token);
+    if (r.kind === 'signup') {
+      audit({ action: 'auth.verify', detail: 'sign-up confirmed', userId: r.user.id, username: r.user.username, tenantId: r.user.tenantId ?? null, ip: req.ip ?? null });
+      res.cookie(SESSION_COOKIE, createSession(r.user), sessionCookieOptions(req));
+    }
+    res.json({ ok: true, kind: r.kind });
+  },
+
+  async forgot(req: express.Request, res: express.Response) {
+    await requestPasswordReset(req.body?.email);
+    res.status(202).json({ ok: true });
+  },
+
+  async reset(req: express.Request, res: express.Response) {
+    await resetPassword(req.body?.token, req.body?.password);
+    audit({ action: 'auth.reset', detail: 'password reset by email link', ip: req.ip ?? null });
+    res.json({ ok: true });
+  },
+
+  async changeEmail(req: express.Request, res: express.Response) {
+    await requestEmailChange(req.auth!.user.id, req.body?.email, req.body?.currentPassword);
+    res.status(202).json({ ok: true });
   },
 
   logout(req: express.Request, res: express.Response) {
@@ -50,8 +97,9 @@ export const authController = {
     const { user, tenantId: activeId } = req.auth!;
     const tenants = tenantRepository.listBasic(isPlatformRole(user.role) ? undefined : user.tenantId);
     const t = activeId ? tenantRepository.findById(activeId) : undefined;
+    const row = userRepository.findById(user.id);
     res.json({
-      user: { id: user.id, username: user.username, displayName: user.displayName, role: user.role, totpEnabled: user.totpEnabled },
+      user: { id: user.id, username: user.username, displayName: user.displayName, role: user.role, totpEnabled: user.totpEnabled, email: row?.emailVerifiedAt ? row.email : null },
       /* What the UI may offer; the server enforces the same map on every endpoint. */
       permissions: ROLE_PERMISSIONS[user.role],
       tenants: tenants.map((x) => ({ id: x.id, name: x.name, active: x.active })),

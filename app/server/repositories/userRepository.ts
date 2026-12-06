@@ -4,10 +4,12 @@ import { tenants, users, type Role, type UserRow } from '../db/schema';
 
 export type UserUpdate = Partial<Pick<UserRow,
   'role' | 'active' | 'displayName' | 'passwordHash' | 'totpSecret' | 'totpEnabled' | 'totpLastStep' |
-  'failedLogins' | 'lockedUntil' | 'lastLoginAt'>>;
+  'failedLogins' | 'lockedUntil' | 'lastLoginAt' | 'email' | 'emailVerifiedAt'>>;
 
 /* Usernames are matched regardless of case (backed by a lower() unique index). */
 const usernameIs = (username: string) => sql`lower(${users.username}) = lower(${username})`;
+/* Login accepts the username or the account's email. */
+const loginIs = (name: string) => sql`(lower(${users.username}) = lower(${name}) OR lower(${users.email}) = lower(${name}))`;
 
 export const userRepository = {
   findById(id: number): UserRow | undefined {
@@ -34,15 +36,20 @@ export const userRepository = {
   findForLogin(username: string) {
     return getDb().select({ user: users, tenantActive: tenants.active }).from(users)
       .leftJoin(tenants, eq(tenants.id, users.tenantId))
-      .where(usernameIs(username))
+      .where(loginIs(username))
       .get();
+  },
+
+  /* An account whose username or email is this address (case ignored). */
+  findByLogin(name: string): UserRow | undefined {
+    return getDb().select().from(users).where(loginIs(name)).get();
   },
 
   listByTenant(tenantId: number): UserRow[] {
     return getDb().select().from(users).where(eq(users.tenantId, tenantId)).orderBy(asc(sql`${users.username} COLLATE NOCASE`)).all();
   },
 
-  create(values: { username: string; passwordHash: string; role: Role; tenantId: number | null; displayName?: string | null }): UserRow {
+  create(values: { username: string; passwordHash: string; role: Role; tenantId: number | null; displayName?: string | null; email?: string | null }): UserRow {
     return getDb().insert(users).values({ ...values, displayName: values.displayName ?? null }).returning().get();
   },
 

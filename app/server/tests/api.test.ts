@@ -18,6 +18,7 @@ process.env.CYBERPULSE_RATE_LOGIN = '1000';
 process.env.CYBERPULSE_RATE_SEND = '1000';
 process.env.CYBERPULSE_RATE_WRITE = '1000';
 process.env.CYBERPULSE_RATE_READ = '5000';
+process.env.CYBERPULSE_RATE_ACCOUNT = '1000';
 
 let base = '';
 let server: http.Server;
@@ -2937,5 +2938,127 @@ describe('plans', () => {
     expect((await admin.req('PUT', `/api/assets/${a.id}`, { name: 'FA0', criticality: 'high' })).status).toBe(200);
     expect((await admin.req('DELETE', `/api/assets/${a.id}`)).status).toBe(200);
     expect((await admin.req('POST', '/api/assets', { name: 'FA-MORE' })).body.code).toBe('PLAN_LIMIT');
+  });
+});
+
+describe('self-service accounts', () => {
+  const env = {
+    CYBERPULSE_MAIL_HOST: 'localhost', CYBERPULSE_MAIL_USER: 'sender@example.com', CYBERPULSE_MAIL_PASSWORD: 'app-password',
+    CYBERPULSE_MAIL_FROM: 'contacto@example.com', CYBERPULSE_PUBLIC_URL: 'https://cp.example.com/', CYBERPULSE_SIGNUP: 'open',
+  };
+  const sent: any[] = [];
+  const linkIn = (m: any, param: string) => {
+    const match = String(m.text).match(new RegExp(`https://cp\\.example\\.com/\\?${param}=([A-Za-z0-9_%-]+)`));
+    return match ? decodeURIComponent(match[1]) : null;
+  };
+  const lastTo = (to: string) => [...sent].reverse().find((m) => m.to === to);
+
+  beforeAll(async () => {
+    const { setMailTransportFactory } = await import('../services/mail/send');
+    setMailTransportFactory(() => ({ sendMail: async (m: any) => { sent.push(m); return {} as any; }, close: () => {} }) as any);
+  });
+  afterAll(async () => {
+    (await import('../services/mail/send')).setMailTransportFactory(null);
+    for (const k of Object.keys(env)) delete process.env[k];
+  });
+
+  it('is closed until mail and sign-up are configured', async () => {
+    const anon = new Client();
+    expect((await anon.req('GET', '/api/auth/options')).body).toEqual({ signup: false, recovery: false });
+    const r = await anon.req('POST', '/api/auth/signup', { company: 'Nope', email: 'nope@example.com', password: PW });
+    expect(r.status).toBe(403);
+    Object.assign(process.env, env);
+    expect((await anon.req('GET', '/api/auth/options')).body).toEqual({ signup: true, recovery: true });
+  });
+
+  it('signs up a free company, confirms the email by link and logs in', async () => {
+    const anon = new Client();
+    const r = await anon.req('POST', '/api/auth/signup', { company: 'Selfco', name: 'Ana', email: 'Ana@Selfco.example', password: PW, language: 'en' });
+    expect(r.status).toBe(202);
+    const mail = lastTo('ana@selfco.example');
+    expect(mail.subject).toBe('Confirm your email for CyberPulse');
+    expect(mail.from).toEqual({ name: 'CyberPulse', address: 'contacto@example.com' });
+    const token = linkIn(mail, 'verify');
+    expect(token).toBeTruthy();
+
+    /* Not confirmed yet: no login. */
+    const early = await new Client().req('POST', '/api/auth/login', { username: 'ana@selfco.example', password: PW });
+    expect(early.status).toBe(403);
+    expect(early.body.code).toBe('EMAIL_UNVERIFIED');
+
+    /* Bots fill the hidden field: nothing is created. */
+    expect((await anon.req('POST', '/api/auth/signup', { company: 'Botco', email: 'bot@botco.example', password: PW, website: 'x' })).status).toBe(202);
+    expect(lastTo('bot@botco.example')).toBeUndefined();
+
+    /* Resend replaces the first link. */
+    expect((await anon.req('POST', '/api/auth/resend-verification', { email: 'ana@selfco.example' })).status).toBe(202);
+    const token2 = linkIn(lastTo('ana@selfco.example'), 'verify');
+    expect(token2).not.toBe(token);
+    expect((await anon.req('POST', '/api/auth/verify', { token })).body.code).toBe('BAD_LINK');
+
+    const v = await anon.req('POST', '/api/auth/verify', { token: token2 });
+    expect(v.body).toEqual({ ok: true, kind: 'signup' });
+    const me = (await anon.req('GET', '/api/auth/me')).body;
+    expect(me.user).toMatchObject({ username: 'ana@selfco.example', role: 'admin', email: 'ana@selfco.example', displayName: 'Ana' });
+    expect(me.activeTenant).toMatchObject({ name: 'Selfco', plan: 'free', language: 'en' });
+    /* Used once. */
+    expect((await new Client().req('POST', '/api/auth/verify', { token: token2 })).status).toBe(400);
+
+    /* Signing up again with the same address: same answer, a reminder mail. */
+    const again = await new Client().req('POST', '/api/auth/signup', { company: 'Selfco 2', email: 'ana@selfco.example', password: PW });
+    expect(again.status).toBe(202);
+    expect(lastTo('ana@selfco.example').subject).toBe('You already have a CyberPulse account');
+    expect((await new Client().req('POST', '/api/auth/signup', { company: 'selfco', email: 'other@selfco.example', password: PW })).status).toBe(409);
+  });
+
+  it('resets a forgotten password by email link, once, and ends the sessions', async () => {
+    const ana = await new Client().login('ana@selfco.example', PW);
+    const anon = new Client();
+    const before = sent.length;
+    expect((await anon.req('POST', '/api/auth/forgot', { email: 'nobody@selfco.example' })).status).toBe(202);
+    expect(sent.length).toBe(before);
+    expect((await anon.req('POST', '/api/auth/forgot', { email: 'ANA@selfco.example' })).status).toBe(202);
+    const mail = lastTo('ana@selfco.example');
+    expect(mail.subject).toBe('Reset your CyberPulse password');
+    const token = linkIn(mail, 'reset');
+    expect((await anon.req('POST', '/api/auth/reset', { token, password: 'short' })).status).toBe(400);
+    expect((await anon.req('POST', '/api/auth/reset', { token, password: 'another-long-password' })).status).toBe(200);
+    expect((await anon.req('POST', '/api/auth/reset', { token, password: 'yet-another-password' })).body.code).toBe('BAD_LINK');
+    expect((await ana.req('GET', '/api/auth/me')).status).toBe(401);
+    await new Client().login('ana@selfco.example', 'another-long-password');
+    /* A verify link is not a reset link. */
+    expect((await anon.req('POST', '/api/auth/reset', { token: 'x'.repeat(43), password: PW })).status).toBe(400);
+  });
+
+  it('lets an existing user add a recovery email, confirmed by link', async () => {
+    const root = await new Client().login('root', PW);
+    expect((await root.req('POST', '/api/auth/email', { email: 'root@hd.example', currentPassword: 'wrong' })).status).toBe(400);
+    expect((await root.req('POST', '/api/auth/email', { email: 'ana@selfco.example', currentPassword: PW })).status).toBe(409);
+    expect((await root.req('POST', '/api/auth/email', { email: 'root@hd.example', currentPassword: PW })).status).toBe(202);
+    expect((await root.req('GET', '/api/auth/me')).body.user.email).toBeNull();
+    /* Unconfirmed: logging in is unaffected and recovery does not use it yet. */
+    await new Client().login('root', PW);
+    const token = linkIn(lastTo('root@hd.example'), 'verify');
+    expect((await new Client().req('POST', '/api/auth/verify', { token })).body).toEqual({ ok: true, kind: 'email' });
+    expect((await root.req('GET', '/api/auth/me')).body.user.email).toBe('root@hd.example');
+    /* Now it also works as login name and for recovery. */
+    await new Client().login('root@hd.example', PW);
+    await new Client().req('POST', '/api/auth/forgot', { email: 'root@hd.example' });
+    /* No company of its own: Spanish. */
+    expect(lastTo('root@hd.example').subject).toBe('Restablecer tu contraseña de CyberPulse');
+  });
+
+  it('removes sign-ups never confirmed after 7 days, with their company', async () => {
+    const { getSqlite } = await import('../db/client');
+    const { purgeStaleAccounts } = await import('../useCases/accounts');
+    expect((await new Client().req('POST', '/api/auth/signup', { company: 'Ghostco', email: 'ghost@ghost.example', password: PW })).status).toBe(202);
+    const db = getSqlite();
+    expect(purgeStaleAccounts().accounts).toBe(0);
+    db.prepare(`UPDATE users SET created_at = datetime('now', '-8 days') WHERE username = 'ghost@ghost.example'`).run();
+    expect(purgeStaleAccounts().accounts).toBe(1);
+    expect(db.prepare(`SELECT COUNT(*) n FROM tenants WHERE name = 'Ghostco'`).get()).toEqual({ n: 0 });
+    expect(db.prepare(`SELECT COUNT(*) n FROM users WHERE username = 'ana@selfco.example'`).get()).toEqual({ n: 1 });
+    /* The name is free again. */
+    expect((await new Client().req('POST', '/api/auth/signup', { company: 'Ghostco', email: 'ghost2@ghost.example', password: PW })).status).toBe(202);
   });
 });

@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { ShieldCheck, KeyRound } from 'lucide-react';
+import { ShieldCheck, KeyRound, Mail } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -10,6 +10,58 @@ import { Field } from './ui';
 import { inputCls, notifyError } from './helpers';
 import { tr } from '@/lib/i18n';
 import { LinkedInAccountSection } from './LinkedIn';
+
+/* The recovery address: takes effect once the link sent to it is opened. */
+function EmailSection() {
+  const { me } = useAuth();
+  const [available, setAvailable] = useState(false);
+  const [email, setEmail] = useState('');
+  const [current, setCurrent] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    authApi.options().then((o) => setAvailable(o.recovery)).catch(() => {});
+  }, []);
+  if (!available) return null;
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await authApi.changeEmail(email.trim(), current);
+      toast.success(tr('We sent a link to {email}. Open it to confirm the address.', { email: email.trim() }));
+      setEmail('');
+      setCurrent('');
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <section className="space-y-3">
+        <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2"><Mail size={15} className="text-accent" /> {tr('Email')}</h3>
+        <p className="text-xs text-text-tertiary">
+          {me?.user.email
+            ? tr('Confirmed: {email}. You can sign in with it and use it to recover your password.', { email: me.user.email })
+            : tr('No email yet. Add one to be able to recover your password if you forget it.')}
+        </p>
+        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={me?.user.email ? tr('New email') : tr('Email')} htmlFor="ac-email">
+              <Input id="ac-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} className={inputCls} required maxLength={254} />
+            </Field>
+            <Field label={tr('Current password')} htmlFor="ac-email-pw">
+              <Input id="ac-email-pw" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} className={inputCls} required />
+            </Field>
+          </div>
+          <Button type="submit" size="sm" disabled={busy}>{tr('Send confirmation link')}</Button>
+        </form>
+      </section>
+      <hr className="border-border-default my-2" />
+    </>
+  );
+}
 
 /* Connecting LinkedIn is an integration: company admins only. */
 function LinkedInSectionWithRule() {
@@ -95,6 +147,8 @@ export default function AccountDialog({ open, onOpenChange }: { open: boolean; o
         <DialogHeader>
           <DialogTitle className="font-rajdhani text-xl">{tr("My account ·")} {me?.user.username}</DialogTitle>
         </DialogHeader>
+
+        <EmailSection />
 
         <section className="space-y-3">
           <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2"><KeyRound size={15} className="text-accent" /> {tr("Change password")}</h3>

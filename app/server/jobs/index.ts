@@ -1,3 +1,4 @@
+import { purgeStaleAccounts } from '../useCases/accounts';
 import cron from 'node-cron';
 import { config, DEFAULT_SCRAPE_CRON } from '../config';
 import { channelRepository, deliveryRepository } from '../repositories/channelRepository';
@@ -101,6 +102,12 @@ export function startJobs(): void {
 
   cron.schedule('0 2 * * *', () => {
     cleanOldArticles();
+    try {
+      const p = purgeStaleAccounts();
+      if (p.accounts) console.log(`[AUTH] removed ${p.accounts} sign-up(s) never confirmed`);
+    } catch (err) {
+      console.error('[AUTH] purge failed:', err);
+    }
     deliveryRepository.prune();
     /* CVE data nobody looked at in 90 days is re-fetched if ever needed. */
     cveRepository.pruneOlderThan(toSqlUtc(new Date(Date.now() - 90 * 86400_000)));

@@ -23,7 +23,7 @@ import { requireFeature } from '../services/plan';
 import { auditTrail } from './middlewares/audit';
 import { logsController } from '../controllers/logsController';
 import { linkedinQueueController } from '../controllers/linkedinQueueController';
-import { loginLimiter, requireMcpKey, sendLimiter, writeLimiter } from './middlewares/security';
+import { accountLimiter, loginLimiter, requireMcpKey, sendLimiter, writeLimiter } from './middlewares/security';
 
 /* Every HTTP endpoint, with its guards. Controllers hold no routing logic and
    routes hold no business logic. */
@@ -52,6 +52,12 @@ export function apiRouter(appVersion: string): express.Router {
 
   api.post('/auth/login', loginLimiter, handle(authController.login));
   api.post('/auth/logout', handle(authController.logout));
+  api.get('/auth/options', handle(authController.options));
+  api.post('/auth/signup', accountLimiter, handle(authController.signup));
+  api.post('/auth/resend-verification', accountLimiter, handle(authController.resendVerification));
+  api.post('/auth/verify', loginLimiter, handle(authController.verify));
+  api.post('/auth/forgot', accountLimiter, handle(authController.forgot));
+  api.post('/auth/reset', loginLimiter, handle(authController.reset));
 
   /* LinkedIn sends the browser back here; the user is identified by the
      single-use OAuth state (the Strict session cookie is not sent). */
@@ -72,6 +78,7 @@ export function apiRouter(appVersion: string): express.Router {
   api.get('/auth/me', handle(authController.me));
   api.post('/auth/active-tenant', requirePermission('platform.switchTenant'), handle(authController.setActiveTenant));
   api.post('/auth/password', writeLimiter, handle(authController.changePassword));
+  api.post('/auth/email', accountLimiter, handle(authController.changeEmail));
   api.post('/auth/totp/setup', writeLimiter, handle(authController.totpSetup));
   api.post('/auth/totp/enable', writeLimiter, handle(authController.totpEnable));
   api.post('/auth/totp/disable', writeLimiter, handle(authController.totpDisable));

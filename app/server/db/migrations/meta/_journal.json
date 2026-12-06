@@ -162,6 +162,13 @@
       "when": 1796543079146,
       "tag": "0022_plans",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1796550311370,
+      "tag": "0023_signup",
+      "breakpoints": true
     }
   ]
 }
