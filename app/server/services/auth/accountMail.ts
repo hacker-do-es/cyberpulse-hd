@@ -77,15 +77,36 @@ export function accountLink(kind: AccountMailKind, token: string | null): string
 export function renderAccountMail(kind: AccountMailKind, lang: MailLang, link: string, name?: string | null): OutgoingEmail {
   const c = COPY[kind][lang];
   const hello = lang === 'es' ? `Hola${name ? ` ${name}` : ''},` : `Hi${name ? ` ${name}` : ''},`;
-  const html = `<!DOCTYPE html><html><body style="margin:0;padding:24px;background:#0b0f14;font-family:Arial,Helvetica,sans-serif;color:#e6edf3">
-<div style="max-width:520px;margin:0 auto;background:#111821;border:1px solid #233040;border-radius:12px;padding:28px">
-<div style="font-size:20px;font-weight:bold;color:#3ddc97;margin-bottom:18px">CyberPulse</div>
-<p style="margin:0 0 12px">${escapeHtml(hello)}</p>
-<p style="margin:0 0 20px;line-height:1.5">${escapeHtml(c.intro)}</p>
-<p style="margin:0 0 20px"><a href="${escapeHtml(link)}" style="display:inline-block;background:#3ddc97;color:#0b0f14;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:8px">${escapeHtml(c.button)}</a></p>
-<p style="margin:0 0 8px;font-size:12px;color:#8b98a5;word-break:break-all">${escapeHtml(link)}</p>
-<p style="margin:16px 0 0;font-size:12px;color:#8b98a5;line-height:1.5">${escapeHtml(c.outro)}</p>
-</div></body></html>`;
+  const logo = `${accountMail().publicUrl}/email-logo.jpg`;
+  /* The web app's palette (tailwind.config.js): page #0D1117, card #161B22,
+     border #2A3140, text #E6EDF3 / #8B949E / #636E7B, accent #E8533F. The
+     logo band uses the logo's own background so its edges do not show.
+     Tables and inline styles: what mail clients render reliably. */
+  const html = `<!DOCTYPE html>
+<html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>${escapeHtml(c.subject)}</title></head>
+<body style="margin:0;padding:0;background:#0D1117;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#0D1117;">
+<tr><td align="center" style="padding:32px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;background:#161B22;border:1px solid #2A3140;border-radius:12px;overflow:hidden;">
+<tr><td align="center" style="background:#0D141E;padding:24px 16px 20px;border-bottom:2px solid #E8533F;">
+<img src="${escapeHtml(logo)}" width="180" height="174" alt="CyberPulse" style="display:block;width:180px;height:174px;border:0;outline:none;text-decoration:none;">
+</td></tr>
+<tr><td style="padding:28px 28px 24px;font-family:Arial,Helvetica,sans-serif;color:#E6EDF3;font-size:15px;line-height:1.55;">
+<p style="margin:0 0 12px;color:#E6EDF3;">${escapeHtml(hello)}</p>
+<p style="margin:0 0 24px;color:#E6EDF3;">${escapeHtml(c.intro)}</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;"><tr>
+<td style="background:#E8533F;border-radius:8px;"><a href="${escapeHtml(link)}" style="display:inline-block;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:bold;color:#FFFFFF;text-decoration:none;border-radius:8px;">${escapeHtml(c.button)}</a></td>
+</tr></table>
+<p style="margin:0 0 6px;font-size:12px;color:#8B949E;">${escapeHtml(lang === 'es' ? 'Si el botón no funciona, copiá este enlace:' : 'If the button does not work, copy this link:')}</p>
+<p style="margin:0 0 20px;font-size:12px;word-break:break-all;"><a href="${escapeHtml(link)}" style="color:#E8533F;text-decoration:underline;">${escapeHtml(link)}</a></p>
+<p style="margin:0;font-size:12px;color:#8B949E;">${escapeHtml(c.outro)}</p>
+</td></tr>
+<tr><td align="center" style="padding:16px 28px;border-top:1px solid #2A3140;font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#636E7B;">
+CyberPulse · <a href="https://hacker-do.es" style="color:#636E7B;text-decoration:underline;">Hacker-Do</a>
+</td></tr>
+</table>
+</td></tr></table>
+</body></html>`;
   const text = `${hello}\n\n${c.intro}\n\n${link}\n\n${c.outro}\n`;
   return { subject: c.subject, html, text };
 }
