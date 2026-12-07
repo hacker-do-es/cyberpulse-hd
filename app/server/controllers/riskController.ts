@@ -131,13 +131,18 @@ function applyChange(req: express.Request, ids: number[]) {
 
 export const riskController = {
   /* Assets with findings to fix, riskiest first, plus company totals,
-     remediation status and SLA metrics. */
+     remediation status and SLA metrics. ?fix=available leaves out the
+     findings with no vendor fix yet from the totals and the assets (the
+     SLA metrics keep counting them); hiddenNoFix says how many were left out. */
   overview(req: express.Request, res: express.Response) {
     const tid = tenantOf(req);
     const policy = policyOf(tid);
     const now = new Date();
-    const unresolved = rankedFindings(findingRepository.open(tid));
-    const tracked = withSla(actionable(unresolved), policy, now);
+    const hideNoFix = req.query.fix === 'available';
+    const allUnresolved = rankedFindings(findingRepository.open(tid));
+    const allTracked = withSla(actionable(allUnresolved), policy, now);
+    const unresolved = hideNoFix ? allUnresolved.filter((f) => !f.noFix) : allUnresolved;
+    const tracked = hideNoFix ? allTracked.filter((f) => !f.noFix) : allTracked;
     const since = toSqlUtc(new Date(now.getTime() - METRICS_WINDOW_DAYS * 86_400_000));
     const resolved = rankedFindings(findingRepository.resolvedSince(tid, since));
     const byPriority = Object.fromEntries(PRIORITIES.map((p) => [p, tracked.filter((f) => f.priority === p).length]));
@@ -152,7 +157,8 @@ export const riskController = {
         byStatus,
         unassigned: tracked.filter((f) => f.assigneeId === null).length,
       },
-      sla: { policy, metrics: slaMetrics(tracked, resolved, policy, METRICS_WINDOW_DAYS) },
+      hiddenNoFix: allTracked.length - tracked.length,
+      sla: { policy, metrics: slaMetrics(allTracked, resolved, policy, METRICS_WINDOW_DAYS) },
       intel: intelRepository.kevStatus(),
       refreshing: refreshing.has(tid),
       assets: assetRisks(tracked).slice(0, 500).map((a) => ({

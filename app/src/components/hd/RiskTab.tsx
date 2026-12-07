@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlarmClock, ChevronDown, ChevronRight, ClipboardCheck, ExternalLink, FileDown, Flame, Gauge, History, RefreshCw, Search, Siren, Target, Timer } from 'lucide-react';
+import { AlarmClock, ChevronDown, ChevronRight, ClipboardCheck, ExternalLink, FileDown, Flame, Gauge, History, RefreshCw, Search, ShieldOff, Siren, Target, Timer } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -25,6 +25,7 @@ const STATUSES: FindingStatus[] = ['open', 'in_progress', 'accepted', 'false_pos
 /* selectCls is full width (forms); the filter bar wants compact ones. */
 const filterSelectCls = 'h-8 w-auto rounded-md border border-border-default bg-bg-input px-2 text-xs text-text-primary focus:outline-none focus:ring-2 focus:ring-accent/40';
 
+const HIDE_NOFIX_KEY = 'cyberpulse.risk.hideNoFix';
 const STATUS_FILTERS: FindingStatusFilter[] = ['active', 'open', 'in_progress', 'accepted', 'false_positive', 'all'];
 
 function statusLabel(st: FindingStatus | string): string {
@@ -264,14 +265,14 @@ function FindingsTable({ findings, showAsset, owners, canEdit, selected, onSelec
   );
 }
 
-function AssetFindings({ assetId, reloadKey, owners, canEdit, onManage }: { assetId: number; reloadKey: unknown; owners: Owners; canEdit: boolean; onManage: (f: RiskFinding) => void }) {
+function AssetFindings({ assetId, reloadKey, hideNoFix, owners, canEdit, onManage }: { assetId: number; reloadKey: unknown; hideNoFix: boolean; owners: Owners; canEdit: boolean; onManage: (f: RiskFinding) => void }) {
   const [list, setList] = useState<RiskFinding[] | null>(null);
   const [total, setTotal] = useState(0);
   useEffect(() => {
     let alive = true;
-    riskApi.findings({ assetId }).then((r) => { if (alive) { setList(r.findings); setTotal(r.total); } }).catch(notifyError);
+    riskApi.findings({ assetId, fix: hideNoFix ? 'available' : undefined }).then((r) => { if (alive) { setList(r.findings); setTotal(r.total); } }).catch(notifyError);
     return () => { alive = false; };
-  }, [assetId, reloadKey]);
+  }, [assetId, reloadKey, hideNoFix]);
   return (
     <tr className="border-t border-border-default bg-bg-elevated/30">
       <td colSpan={7} className="px-3 py-3">
@@ -540,12 +541,17 @@ export default function RiskTab() {
   const [statusFilter, setStatusFilter] = useState<FindingStatusFilter>('active');
   const [assigneeFilter, setAssigneeFilter] = useState('');
   const [overdueOnly, setOverdueOnly] = useState(false);
-  const [fixFilter, setFixFilter] = useState<'' | 'available' | 'none'>('');
+  /* Hide the findings with no vendor fix yet, in both views; remembered per browser. */
+  const [hideNoFix, setHideNoFix] = useState(() => typeof localStorage !== 'undefined' && localStorage.getItem(HIDE_NOFIX_KEY) === '1');
+  const toggleHideNoFix = () => setHideNoFix((v) => {
+    try { localStorage.setItem(HIDE_NOFIX_KEY, v ? '0' : '1'); } catch { /* private mode */ }
+    return !v;
+  });
   const [q, setQ] = useState('');
   const [findings, setFindings] = useState<{ total: number; list: RiskFinding[] } | null>(null);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   /* The selection belongs to one list: changing a filter starts empty. */
-  const listKey = JSON.stringify([view, priority, kevOnly, statusFilter, assigneeFilter, overdueOnly, fixFilter]);
+  const listKey = JSON.stringify([view, priority, kevOnly, statusFilter, assigneeFilter, overdueOnly, hideNoFix]);
   const [selection, setSelection] = useState<{ key: string; ids: Set<number> }>({ key: '', ids: new Set() });
   const selected = useMemo(() => (selection.key === listKey ? selection.ids : new Set<number>()), [selection, listKey]);
   const setSelected = (ids: Set<number>) => setSelection({ key: listKey, ids });
@@ -559,11 +565,11 @@ export default function RiskTab() {
   }, []);
   const load = useCallback(async () => {
     try {
-      setData(await riskApi.overview());
+      setData(await riskApi.overview({ hideNoFix }));
     } catch (err) {
       notifyError(err);
     }
-  }, []);
+  }, [hideNoFix]);
 
   useEffect(() => {
     void load();
@@ -581,11 +587,11 @@ export default function RiskTab() {
     if (view !== 'findings') return;
     let alive = true;
     setFindings(null);
-    riskApi.findings({ priority: priority || undefined, kev: kevOnly, status: statusFilter, assignee: assigneeFilter || undefined, overdue: overdueOnly, fix: fixFilter || undefined })
+    riskApi.findings({ priority: priority || undefined, kev: kevOnly, status: statusFilter, assignee: assigneeFilter || undefined, overdue: overdueOnly, fix: hideNoFix ? 'available' : undefined })
       .then((r) => { if (alive) setFindings({ total: r.total, list: r.findings }); })
       .catch(notifyError);
     return () => { alive = false; };
-  }, [view, priority, kevOnly, statusFilter, assigneeFilter, overdueOnly, fixFilter, data]);
+  }, [view, priority, kevOnly, statusFilter, assigneeFilter, overdueOnly, hideNoFix, data]);
 
   const select = (ids: number[], on: boolean) => {
     const n = new Set(selected);
@@ -638,6 +644,13 @@ export default function RiskTab() {
         <Tile label={tr('Actively exploited (KEV)')} value={s?.kev ?? '—'} tone={s?.kev ? 'bad' : undefined} sub={s ? tr('on {n} assets', { n: s.kevAssets }) : undefined} />
         <Tile label={tr('Vulnerabilities to fix')} value={s?.findings ?? '—'} sub={s ? tr('on {n} assets · {u} without owner', { n: s.assets, u: s.unassigned }) : undefined} />
       </div>
+      {hideNoFix && !!data?.hiddenNoFix && (
+        <p className="-mt-3 text-xs text-text-tertiary">
+          <ShieldOff size={12} className="inline mr-1 -mt-0.5" />
+          {tr('{n} vulnerabilities with no vendor fix yet are hidden.', { n: data.hiddenNoFix })}{' '}
+          <button className="text-accent hover:underline cursor-pointer" onClick={toggleHideNoFix}>{tr('Show them')}</button>
+        </p>
+      )}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <button onClick={showOverdue} className="text-left cursor-pointer" aria-label={tr('Show the ones past the SLA')}>
@@ -699,13 +712,11 @@ export default function RiskTab() {
           <button onClick={() => setKevOnly((v) => !v)} aria-pressed={kevOnly} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs border cursor-pointer ${kevOnly ? 'border-critical/40 bg-critical/10 text-critical' : 'border-border-default text-text-tertiary'}`}>
             <Siren size={12} /> {tr('Only actively exploited')}
           </button>
+          <button onClick={toggleHideNoFix} aria-pressed={hideNoFix} title={tr('Leaves out the vulnerabilities the vendor has not fixed yet: there is no update to install for them.')} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs border cursor-pointer ${hideNoFix ? 'border-accent/40 bg-accent/10 text-accent' : 'border-border-default text-text-tertiary'}`}>
+            <ShieldOff size={12} /> {tr('Hide no vendor fix yet')}
+          </button>
           {view === 'findings' && (
             <>
-              <select className={filterSelectCls} value={fixFilter} onChange={(e) => setFixFilter(e.target.value as '' | 'available' | 'none')} aria-label={tr('Fix')}>
-                <option value="">{tr('Any fix state')}</option>
-                <option value="available">{tr('Fixed by updating')}</option>
-                <option value="none">{tr('No vendor fix yet')}</option>
-              </select>
               <select className={filterSelectCls} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as FindingStatusFilter)} aria-label={tr('Status')}>
                 {STATUS_FILTERS.map((f) => <option key={f} value={f}>{statusFilterLabel(f)}</option>)}
               </select>
@@ -791,7 +802,7 @@ export default function RiskTab() {
                           </button>
                         </td>
                       </tr>,
-                      open ? <AssetFindings key={`f-${a.asset.id}`} assetId={a.asset.id} reloadKey={data} owners={owners} canEdit={canEdit} onManage={manage} /> : null,
+                      open ? <AssetFindings key={`f-${a.asset.id}`} assetId={a.asset.id} reloadKey={data} hideNoFix={hideNoFix} owners={owners} canEdit={canEdit} onManage={manage} /> : null,
                     ];
                   })}
                 </tbody>

@@ -2348,6 +2348,15 @@ describe('findings without a vendor fix', () => {
       const avail = (await admin.req('GET', '/api/risk/findings?fix=available')).body.findings.map((f: any) => f.vulnId).sort();
       expect(avail).toEqual(['CVE-2026-6001', 'CVE-2026-6004']);
 
+      /* The overview can leave them out too: totals and assets, with how many were hidden. */
+      const full = (await admin.req('GET', '/api/risk')).body;
+      const hidden = (await admin.req('GET', '/api/risk?fix=available')).body;
+      expect(full.hiddenNoFix).toBe(0);
+      expect(hidden.hiddenNoFix).toBe(2);
+      expect(hidden.summary.findings).toBe(full.summary.findings - 2);
+      expect(hidden.assets.reduce((n: number, a: any) => n + a.findings, 0)).toBe(hidden.summary.findings);
+      expect(hidden.sla.metrics.tracked).toBe(full.sla.metrics.tracked);
+
       /* KEV beats the vendor's low rating. */
       db.prepare(`UPDATE stack_item_assets SET osv_cves = ?, osv_detail = ? WHERE asset_id = ?`).run(
         '["CVE-2026-6005"]', JSON.stringify({ 'CVE-2026-6005': { fix: null, prio: 'low' } }), srv.id,

@@ -711,6 +711,7 @@ export interface RiskOverview {
     findings: number; assets: number; kev: number; kevAssets: number; byPriority: Record<RiskPriority, number>;
     byStatus: Record<FindingStatus, number>; unassigned: number;
   };
+  hiddenNoFix: number;
   sla: { policy: SlaPolicy; metrics: SlaMetrics };
   intel: { count: number; updatedAt: string | null };
   refreshing: boolean;
@@ -775,7 +776,7 @@ export interface FindingEvent {
 export interface Assignee { id: number; username: string; displayName: string | null; role: Role }
 
 export const riskApi = {
-  overview: () => call<RiskOverview>('GET', '/api/risk'),
+  overview: (q: { hideNoFix?: boolean } = {}) => call<RiskOverview>('GET', q.hideNoFix ? '/api/risk?fix=available' : '/api/risk'),
   findings: (q: { assetId?: number; priority?: RiskPriority; kev?: boolean; status?: FindingStatusFilter; assignee?: string; overdue?: boolean; fix?: 'available' | 'none' } = {}) => {
     const p = new URLSearchParams();
     if (q.assetId) p.set('assetId', String(q.assetId));
