@@ -283,6 +283,24 @@ function applyChanges(v: Version, e: AffectedEntry): { status: EntryStatus; fixe
   return { status, ...(fix ? { fixedIn: fix.at } : {}) };
 }
 
+/* The release that fixes an affected version, read from the "unaffected"
+   ranges of records written as "affected by default, except ..." (the Linux
+   kernel: "unaffected 7.3.6 ≤ v ≤ 7.3.*", "unaffected 7.4-rc1 ≤ v"). The fix
+   of the version's own branch first (7.3.4 → 7.3.6); a branch with none
+   (7.2.15) gets the lowest fixed release above it, i.e. a branch change
+   (7.3.6). Release candidates are only taken when nothing else is left. */
+function nextUnaffected(p: AffectedProduct, v: Version): string | undefined {
+  const starts = p.entries
+    .filter((e) => e.status === 'unaffected' && e.exact === undefined && e.start && e.start !== '0')
+    .map((e) => ({ at: e.start!, v: parseVersion(e.start!) }))
+    .filter((c): c is { at: string; v: Version } => c.v !== null && (compareVersions(c.v, v) ?? 0) > 0)
+    .sort((a, b) => cmpNums(a.v.nums, b.v.nums));
+  const own = starts.find((c) => sameBranch(v, c.v));
+  if (own) return own.at;
+  const isRc = (at: string) => /-?rc\d*$/i.test(at);
+  return (starts.find((c) => !isRc(c.at)) ?? starts[0])?.at;
+}
+
 /* Is `version` of this product affected? "unknown" whenever the data does
    not let us decide. */
 export function evaluateProduct(p: AffectedProduct, version: string): ProductVerdict {
@@ -331,7 +349,9 @@ export function evaluateProduct(p: AffectedProduct, version: string): ProductVer
     hits.sort((x, y) => cmpNums(y.start, x.start));
     const top = hits.filter((h) => cmpNums(h.start, hits[0].start) === 0);
     if (top.some((h) => h.status !== top[0].status)) return { status: 'unknown' };
-    return top[0].status === 'affected' ? { status: 'affected', ...(top[0].fixedIn ? { fixedIn: top[0].fixedIn } : {}) } : { status: 'unaffected' };
+    if (top[0].status !== 'affected') return { status: 'unaffected' };
+    const fixedIn = top[0].fixedIn ?? nextUnaffected(p, v);
+    return { status: 'affected', ...(fixedIn ? { fixedIn } : {}) };
   }
 
   /* Past the fix of its own release branch (8.1.29 for "8.1.* < 8.1.29"). */
@@ -346,7 +366,8 @@ export function evaluateProduct(p: AffectedProduct, version: string): ProductVer
        anything the record mentions (PHP 8.5 in a 2024 CVE about 8.1-8.3). */
     const bounds = p.entries.flatMap((e) => [e.exact, e.start, e.end]).map((b) => parseVersion(b)).filter((b): b is Version => b !== null);
     if (bounds.length && bounds.every((b) => (compareVersions(v, b) ?? 0) > 0)) return { status: 'unknown' };
-    return { status: 'affected' };
+    const fixedIn = nextUnaffected(p, v);
+    return { status: 'affected', ...(fixedIn ? { fixedIn } : {}) };
   }
   if (p.defaultStatus === 'unaffected') return { status: 'unaffected' };
   /* No default: a list of affected ranges that does not contain the

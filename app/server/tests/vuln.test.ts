@@ -69,6 +69,18 @@ describe('CVE evaluation against real records', () => {
     expect(status('CVE-2024-26924', 'Linux Kernel', '5.4.1')).toBe('not_affected');
   });
 
+  it('Linux kernel CVE-2026-139281: the fix comes from the "unaffected" ranges', () => {
+    const fix = (v: string) => evaluateCve(both('CVE-2026-139281'), techKeys('Linux Kernel'), null, v);
+    /* Its own branch has a fix. */
+    expect(fix('7.3.4')).toEqual({ status: 'affected', fixedIn: '7.3.6' });
+    expect(fix('6.12.101')).toEqual({ status: 'affected', fixedIn: '6.12.119' });
+    /* 7.2 never got one: the lowest fixed release above it, not 7.4-rc1. */
+    expect(fix('7.2.15')).toEqual({ status: 'affected', fixedIn: '7.3.6' });
+    expect(fix('7.3.6').status).toBe('not_affected');
+    expect(fix('6.12.121').status).toBe('not_affected');
+    expect(fix('7.5.2').status).toBe('not_affected');
+  });
+
   it('WordPress plugin CVE-2024-8522 (LearnPress ≤ 4.2.7)', () => {
     expect(status('CVE-2024-8522', 'LearnPress', '4.2.6')).toBe('affected');
     expect(status('CVE-2024-8522', 'LearnPress', '4.2.8')).toBe('not_affected');
