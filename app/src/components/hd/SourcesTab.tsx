@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X, Power, AlertTriangle, ChevronDown, Plus, Trash2 } from 'lucide-react';
+import { Power, AlertTriangle, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import type { SourceInfo } from '@/hooks/useRSSFeeds';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -16,16 +16,18 @@ export interface SidebarSource extends SourceInfo {
   neverDelivered?: boolean;
 }
 
-interface SidebarProps {
+interface SourcesTabProps {
   sources: SidebarSource[];
   onToggleSource: (id: string) => void;
   onToggleAll?: (active: boolean) => void;
-  onClose?: () => void;
   onAddSource?: (name: string, rssUrl: string, category: string) => Promise<void>;
   onDeleteSource?: (id: string) => Promise<void>;
 }
 
-export default function Sidebar({ sources, onToggleSource, onToggleAll, onClose, onAddSource, onDeleteSource }: SidebarProps) {
+/* Settings → News sources: which feeds the news screen shows in this browser
+   (the choice is kept locally) and, for platform staff, adding custom feeds.
+   It used to be a sidebar visible on every screen. */
+export default function SourcesTab({ sources, onToggleSource, onToggleAll, onAddSource, onDeleteSource }: SourcesTabProps) {
   /* Sources with nothing in the current window are hidden so the list only
      shows what the feed can actually surface. They stay one click away rather
      than gone: this is also the only place to switch a source on or off, and
@@ -84,32 +86,13 @@ export default function Sidebar({ sources, onToggleSource, onToggleAll, onClose,
   };
 
   return (
-    <aside className="flex flex-col w-[260px] h-full bg-bg-card border-r border-border-default shrink-0">
-      {/* Logo Area */}
-      <div className="px-6 py-6 border-b border-border-default">
-        <div className="flex items-center justify-between">
-          <img
-            src="/cyberpulse-logo.png"
-            alt="CyberPulse"
-            width="440"
-            height="422"
-            className="h-[84px] w-auto"
-          />
-          <button
-            onClick={onClose}
-            className="lg:hidden p-1.5 rounded-lg text-text-tertiary hover:text-text-primary hover:bg-bg-elevated transition-colors cursor-pointer"
-            aria-label={tr("Close menu")}
-          >
-            <X size={20} />
-          </button>
-        </div>
-        <p className="mt-1 text-[10px] font-medium font-jetbrains uppercase tracking-[0.1em] text-text-tertiary">
-          {tr("THREAT INTEL FOR YOUR STACK")}
-        </p>
-      </div>
-
+    <div className="max-w-3xl mx-auto pb-12">
+      <p className="mb-5 text-sm text-text-tertiary">
+        {tr('Choose which sources appear in News. The choice is saved in this browser. The number is how many articles each source has in the current window.')}
+      </p>
+      <div className="bg-bg-card border border-border-default rounded-xl overflow-hidden">
       {/* Sources List */}
-      <div className="flex-1 overflow-y-auto py-3">
+      <div className="py-3">
         <div className="flex items-center justify-between px-6 pb-2">
           <p className="text-[11px] font-medium font-jetbrains uppercase tracking-[0.08em] text-text-tertiary">
             {tr("SOURCES")}
@@ -329,24 +312,11 @@ export default function Sidebar({ sources, onToggleSource, onToggleAll, onClose,
         )}
       </div>
 
-      {/* Sidebar Footer */}
-      <div className="px-6 py-4 border-t border-border-default bg-bg-card">
-        <div className="flex flex-col gap-0.5">
-          <span className="text-[11px] font-normal font-jetbrains text-text-tertiary">
-            {tr("Active:")} {activeCount} {tr("sources")}
-          </span>
-          <span className="text-[11px] font-normal font-jetbrains text-text-tertiary">
-            {tr("Total:")} {totalArticles} {tr("articles")}
-          </span>
-        </div>
-        <a
-          href="https://hacker-do.es" target="_blank" rel="noreferrer"
-          className="mt-4 pt-4 border-t border-border-default flex items-center gap-2.5 text-text-tertiary hover:text-text-secondary transition-colors"
-        >
-          <span className="text-[10px] font-jetbrains uppercase tracking-[0.14em]">By</span>
-          <img src="/hackerdo-logo.png" alt="Hacker-Do" width="269" height="96" className="h-7 w-auto" />
-        </a>
+      <div className="px-6 py-3 border-t border-border-default flex gap-6 text-[11px] font-jetbrains text-text-tertiary">
+        <span>{tr("Active:")} {activeCount} {tr("sources")}</span>
+        <span>{tr("Total:")} {totalArticles} {tr("articles")}</span>
       </div>
-    </aside>
+      </div>
+    </div>
   );
 }

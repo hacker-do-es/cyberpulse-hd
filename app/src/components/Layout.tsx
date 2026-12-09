@@ -1,8 +1,8 @@
 import { useState, useCallback, useEffect, useMemo, lazy, Suspense } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import type { TabId } from './Navbar';
-import Navbar from './Navbar';
-import Sidebar from './Sidebar';
+import { SideNav, SectionTabs } from './Navbar';
+import { sectionOf, tabsFor, type TabId, type SectionId } from './navConfig';
+import SourcesTab from './hd/SourcesTab';
 import NewsFeedTab from './NewsFeedTab';
 import MyStackTab from './MyStackTab';
 
@@ -13,9 +13,8 @@ const GeneratePostTab = lazy(() => import('./GeneratePostTab'));
 const HistoryTab = lazy(() => import('./HistoryTab'));
 const LogsTab = lazy(() => import('./hd/LogsTab'));
 import type { SourceInfo } from '@/hooks/useRSSFeeds';
-import { Menu, LogOut, UserCog, Building2, ChevronDown } from 'lucide-react';
+import { Menu, LogOut, UserCog, Building2, ChevronDown, ScrollText, Rss } from 'lucide-react';
 import { useAuth, useCan, usePlanHas } from '@/lib/auth';
-import { tabsFor } from './Navbar';
 import { roleLabel } from './hd/roleLabels';
 import ChannelsTab from './hd/ChannelsTab';
 import SettingsTab from './hd/SettingsTab';
@@ -28,7 +27,7 @@ import AdminTab from './hd/AdminTab';
 import AccountDialog from './hd/AccountDialog';
 import { FullPlanNotice } from './hd/ui';
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useRSSFeeds } from '@/hooks/useRSSFeeds';
 import { countArticlesBySource, type TimeRange } from '@/lib/timeRange';
@@ -37,6 +36,25 @@ import { LanguageToggle, tr, useI18n } from '@/lib/i18n';
 import { toast } from 'sonner';
 import { LinkedInPublishDialog } from './hd/LinkedIn';
 import { takeDraft, useLinkedInStatus } from './hd/linkedinHelpers';
+
+/* News sources switched off in this browser, by name (ids can change when
+   the feed list is rebuilt). */
+const HIDDEN_SOURCES_KEY = 'cyberpulse.sources.hidden';
+
+function readHiddenSources(): Set<string> {
+  try {
+    const raw = localStorage.getItem(HIDDEN_SOURCES_KEY);
+    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveHiddenSources(list: SourceInfo[]) {
+  try {
+    localStorage.setItem(HIDDEN_SOURCES_KEY, JSON.stringify(list.filter((s) => !s.active).map((s) => s.name)));
+  } catch { /* storage unavailable: the choice lasts for this visit */ }
+}
 
 function TabLoading() {
   return (
@@ -74,8 +92,13 @@ export default function Layout() {
   const hasTenant = Boolean(me?.activeTenant);
   const [accountOpen, setAccountOpen] = useState(false);
   const [activeTab, setActiveTabRaw] = useState<TabId>(can('platform.tenants') && !hasTenant ? 'admin' : 'news');
+  /* Each section remembers its last screen, so the side menu returns to it. */
+  const [lastTab, setLastTab] = useState<Partial<Record<SectionId, TabId>>>({});
   const setActiveTab = useCallback((t: TabId) => {
-    setActiveTabRaw(tabsFor(permissions).includes(t) ? t : 'news');
+    const next = tabsFor(permissions).includes(t) ? t : 'news';
+    setActiveTabRaw(next);
+    const section = sectionOf(next);
+    if (section) setLastTab((prev) => ({ ...prev, [section.id]: next }));
   }, [permissions]);
   const pickCompany = can('platform.tenants') ? () => setActiveTab('admin') : undefined;
   const { articles, sources, loading, refreshing, syncing, lastUpdated, lastSyncResult, refresh, forceReload, reloadSources, syncFeeds } = useRSSFeeds();
@@ -136,7 +159,10 @@ export default function Layout() {
     if (sources.length === 0) return;
 
     setLocalSources((prev) => {
-      if (prev.length === 0) return sources;
+      if (prev.length === 0) {
+        const off = readHiddenSources();
+        return sources.map((s) => (off.has(s.name) ? { ...s, active: false } : s));
+      }
 
       const prevMap = new Map(prev.map((s) => [s.name, s.active]));
       return sources.map((s) => ({
@@ -147,15 +173,19 @@ export default function Layout() {
   }, [sources]);
 
   const handleToggleSource = useCallback((id: string) => {
-    setLocalSources((prev) =>
-      prev.map((s) => (s.id === id ? { ...s, active: !s.active } : s))
-    );
+    setLocalSources((prev) => {
+      const next = prev.map((s) => (s.id === id ? { ...s, active: !s.active } : s));
+      saveHiddenSources(next);
+      return next;
+    });
   }, []);
 
   const handleToggleAllSources = useCallback((active: boolean) => {
-    setLocalSources((prev) =>
-      prev.map((s) => ({ ...s, active }))
-    );
+    setLocalSources((prev) => {
+      const next = prev.map((s) => ({ ...s, active }));
+      saveHiddenSources(next);
+      return next;
+    });
   }, []);
 
   const handleAddSource = useCallback(async (name: string, rssUrl: string, category: string) => {
@@ -340,6 +370,16 @@ export default function Layout() {
       case 'settings':
         if (!hasTenant) return <NeedsCompany onPick={pickCompany} />;
         return <SettingsTab key={`settings-${me?.activeTenant?.id}`} />;
+      case 'sources':
+        return (
+          <SourcesTab
+            sources={sourcesForSidebar}
+            onToggleSource={handleToggleSource}
+            onToggleAll={handleToggleAllSources}
+            onAddSource={can('platform.feeds') ? handleAddSource : undefined}
+            onDeleteSource={can('platform.feeds') ? handleDeleteSource : undefined}
+          />
+        );
       case 'admin':
         if (!can('platform.tenants')) return null;
         return <AdminTab onEnterTenant={() => setActiveTab('technologies')} />;
@@ -365,23 +405,23 @@ export default function Layout() {
         />
       )}
 
-      {/* Sidebar - responsive: hidden on mobile, drawer on tablet, fixed on desktop */}
-      <aside
+      {/* Side menu: a drawer below lg, fixed from lg up */}
+      <div
         className={`
-          fixed lg:static inset-y-0 left-0 z-40 w-[260px] h-full shrink-0
+          fixed lg:static inset-y-0 left-0 z-40 h-full shrink-0
           transition-transform duration-300 ease-out
           ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
         `}
       >
-        <Sidebar
-          sources={sourcesForSidebar}
-          onToggleSource={handleToggleSource}
-          onToggleAll={handleToggleAllSources}
+        <SideNav
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          permissions={permissions}
+          lastTab={lastTab}
+          companyName={me?.activeTenant?.name}
           onClose={() => setSidebarOpen(false)}
-          onAddSource={can('platform.feeds') ? handleAddSource : undefined}
-          onDeleteSource={can('platform.feeds') ? handleDeleteSource : undefined}
         />
-      </aside>
+      </div>
 
       {/* Main Content */}
       <div className="flex flex-col flex-1 min-w-0">
@@ -394,8 +434,34 @@ export default function Layout() {
           >
             <Menu size={20} />
           </button>
-          <Navbar activeTab={activeTab} onTabChange={setActiveTab} permissions={permissions} has={has} />
+          <SectionTabs activeTab={activeTab} onTabChange={setActiveTab} permissions={permissions} has={has} />
           <div className="ml-auto flex items-center gap-2 pl-3 shrink-0">
+            {activeTab === 'news' && effectiveSources.length > 0 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger className="flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-border-default text-xs text-text-secondary hover:text-text-primary hover:bg-bg-elevated cursor-pointer">
+                  <Rss size={13} />
+                  <span className="hidden sm:inline">{tr('Sources: {n} of {total}', { n: effectiveSources.filter((s) => s.active).length, total: effectiveSources.length })}</span>
+                  <ChevronDown size={12} />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-64 max-h-[70vh] overflow-y-auto bg-bg-card border-border-default text-text-primary">
+                  {effectiveSources.map((src) => (
+                    <DropdownMenuCheckboxItem
+                      key={src.id}
+                      checked={src.active}
+                      onSelect={(e) => e.preventDefault()}
+                      onCheckedChange={() => handleToggleSource(src.id)}
+                      className="cursor-pointer text-[13px]"
+                    >
+                      {src.name}
+                    </DropdownMenuCheckboxItem>
+                  ))}
+                  <DropdownMenuSeparator className="bg-border-default" />
+                  <DropdownMenuItem onClick={() => setActiveTab('sources')} className="cursor-pointer text-accent text-[13px]">
+                    {tr('Manage sources in Settings')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
             {can('platform.switchTenant') ? (
               <select
                 aria-label={tr("Active company")}
@@ -427,6 +493,12 @@ export default function Layout() {
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator className="bg-border-default" />
                 <DropdownMenuItem onClick={() => setAccountOpen(true)} className="cursor-pointer"><UserCog size={14} /> {tr("My account")}</DropdownMenuItem>
+                {can('platform.tenants') && (
+                  <DropdownMenuItem onClick={() => setActiveTab('admin')} className="cursor-pointer"><Building2 size={14} /> {tr("Companies")}</DropdownMenuItem>
+                )}
+                {can('platform.logs') && (
+                  <DropdownMenuItem onClick={() => setActiveTab('logs')} className="cursor-pointer"><ScrollText size={14} /> {tr("Logs")}</DropdownMenuItem>
+                )}
                 <DropdownMenuItem onClick={() => void logout()} className="cursor-pointer"><LogOut size={14} /> {tr("Sign out")}</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
