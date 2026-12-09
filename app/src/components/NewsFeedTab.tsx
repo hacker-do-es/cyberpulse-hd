@@ -1,11 +1,14 @@
 import { useState, useMemo, useEffect, memo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { toast } from 'sonner';
-import { Search, Clock, RefreshCw, RotateCcw, CloudDownload, ExternalLink, Thermometer, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Search, RefreshCw, RotateCcw, CloudDownload, ChevronLeft, ChevronRight, ChevronDown, MoreHorizontal } from 'lucide-react';
+import {
+  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import type { NewsArticle } from '@/data/mockNews';
 import { articleTime, isWithinRange, rangeCutoff, timeRangeOptions, type TimeRange } from '@/lib/timeRange';
 import { publishDate, timeAgo } from '@/lib/dateUtils';
-import { locale, tr, trMessage, useI18n } from '@/lib/i18n';
+import { locale, tr, useI18n } from '@/lib/i18n';
 
 interface NewsFeedTabProps {
   articles: NewsArticle[];
@@ -34,19 +37,19 @@ const severityRank: Record<string, number> = {
   low: 1,
 };
 
-const severityColor: Record<string, string> = {
-  critical: 'bg-critical',
-  high: 'bg-high',
-  medium: 'bg-medium',
-  low: 'bg-low',
+const severityStyle: Record<string, { label: string; cls: string }> = {
+  critical: { label: 'Critical', cls: 'bg-critical/15 text-critical' },
+  high: { label: 'High', cls: 'bg-high/15 text-high' },
+  medium: { label: 'Medium', cls: 'bg-medium/15 text-medium' },
+  low: { label: 'Low', cls: 'bg-bg-elevated text-text-secondary' },
 };
 
 const sortOptions: { key: SortOption; label: string }[] = [
-  { key: 'relevance', label: 'RELEVANCE' },
-  { key: 'trending', label: 'TRENDING' },
-  { key: 'date', label: 'DATE' },
-  { key: 'severity', label: 'SEVERITY' },
-  { key: 'source', label: 'SOURCE' },
+  { key: 'relevance', label: 'Most relevant' },
+  { key: 'trending', label: 'Trending' },
+  { key: 'date', label: 'Newest' },
+  { key: 'severity', label: 'By severity' },
+  { key: 'source', label: 'By source' },
 ];
 
 export default function NewsFeedTab({
@@ -102,18 +105,6 @@ export default function NewsFeedTab({
     });
     return scores;
   }, [articles]);
-
-  const hotIds = useMemo(() => {
-    const scores = Array.from(heatScores.values()).sort((a, b) => a - b);
-    const cutoff = scores.length
-      ? Math.max(0.5, scores[Math.floor(scores.length * 0.75)])
-      : 0;
-    const ids = new Set<string>();
-    heatScores.forEach((score, id) => {
-      if (score >= cutoff) ids.add(id);
-    });
-    return ids;
-  }, [heatScores]);
 
   const filteredAndSorted = useMemo(() => {
     /* `activeSources` is an array of ~100 names; Array.includes inside a
@@ -204,228 +195,108 @@ export default function NewsFeedTab({
     );
   }
 
+  const selectClass = 'h-10 rounded-lg border border-border-default bg-bg-input px-3 text-sm text-text-primary focus:outline-none focus:border-accent cursor-pointer';
+
   return (
-    <div className="h-full">
-      {/* Controls Row */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-4">
-        {/* Left: Sort + Refresh */}
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5">
-            {sortOptions.map((option) => (
-              <button
-                key={option.key}
-                onClick={() => setSortBy(option.key)}
-                className={`
-                  px-3 py-1.5 text-[13px] font-medium font-inter rounded-md
-                  transition-all duration-200 cursor-pointer
-                  ${sortBy === option.key
-                    ? 'text-accent bg-accent-dim'
-                    : 'text-text-tertiary hover:text-text-secondary hover:bg-bg-elevated'
-                  }
-                `}
-              >
-                {tr(option.label)}
-              </button>
-            ))}
-          </div>
-
-          {/* Refresh Button */}
-          <button
-            onClick={onRefresh}
-            disabled={refreshing}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium font-inter rounded-md text-accent bg-accent-dim hover:brightness-110 transition-all cursor-pointer disabled:opacity-50"
-            title={lastUpdated ? tr('Last updated: {time}', { time: lastUpdated.toLocaleTimeString(locale()) }) : tr('Refresh feeds')}
-          >
-            <motion.span
-              animate={refreshing ? { rotate: 360 } : { rotate: 0 }}
-              transition={refreshing ? { duration: 1, repeat: Infinity, ease: 'linear' } : {}}
-            >
-              <RefreshCw size={14} />
-            </motion.span>
-            {refreshing ? tr('Updating...') : tr('Refresh')}
-          </button>
-
-          {/* Force Reload Button */}
-          <button
-            onClick={onForceReload}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium font-inter rounded-md text-text-tertiary hover:text-accent hover:bg-accent-dim transition-all cursor-pointer"
-            title={tr("Clear cache and reload all feeds from scratch")}
-          >
-            <RotateCcw size={14} />
-            {tr("Reload")}
-          </button>
-
-          {/* Sync Button — fetch new articles from RSS sources */}
-          {onSyncFeeds && <button
-            onClick={onSyncFeeds}
-            disabled={syncing}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium font-inter rounded-md text-accent bg-accent-dim hover:brightness-110 transition-all cursor-pointer disabled:opacity-50"
-            title={tr("Scrape RSS sources and fetch new articles now")}
-          >
-            <motion.span
-              animate={syncing ? { rotate: 360 } : { rotate: 0 }}
-              transition={syncing ? { duration: 1, repeat: Infinity, ease: 'linear' } : {}}
-            >
-              <CloudDownload size={14} />
-            </motion.span>
-            {syncing ? tr('Syncing...') : tr('Sync')}
-          </button>}
-        </div>
-
-        {/* Right: Last updated + Search */}
-        <div className="flex items-center gap-3">
-          {lastUpdated && (
-            <span className="text-[11px] font-jetbrains text-text-tertiary">
-              {tr("Updated")} {lastUpdated.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}
-            </span>
-          )}
-          <div className="relative w-full sm:w-60">
-            <Search
-              size={16}
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-tertiary pointer-events-none"
-            />
-            <input
-              type="text"
-              placeholder={tr("Search articles...")}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className={`
-                w-full pl-10 pr-4 py-2.5 bg-bg-input
-                border border-border-default rounded-input
-                text-sm text-text-primary font-inter
-                placeholder:text-text-tertiary
-                focus:outline-none focus:border-accent
-                focus:shadow-[0_0_0_2px_rgba(232, 83, 63,0.15)]
-                transition-all duration-200
-              `}
-            />
-          </div>
-        </div>
+    <div className="max-w-5xl mx-auto pb-12">
+      {/* One toolbar: search, period, category, order and refresh. */}
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <label className="relative flex-1 min-w-[220px]">
+          <span className="sr-only">{tr("Search articles...")}</span>
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary pointer-events-none" />
+          <input
+            type="text"
+            placeholder={tr("Search articles...")}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full h-10 pl-9 pr-3 bg-bg-input border border-border-default rounded-lg text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
+          />
+        </label>
+        <select aria-label={tr("Window")} value={timeRange} onChange={(e) => onTimeRangeChange(e.target.value as TimeRange)} className={selectClass}>
+          {timeRangeOptions.map((o) => <option key={o.key} value={o.key}>{tr(periodLabel[o.key])}</option>)}
+        </select>
+        {categories.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger className={`${selectClass} flex items-center gap-1.5`}>
+              {selectedCategories.length === 0
+                ? tr('All categories')
+                : selectedCategories.length === 1 ? tr(selectedCategories[0]) : tr('{n} categories', { n: selectedCategories.length })}
+              <ChevronDown size={14} className="text-text-tertiary" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-60 max-h-[60vh] overflow-y-auto bg-bg-card border-border-default text-text-primary">
+              {categories.map((category) => (
+                <DropdownMenuCheckboxItem
+                  key={category}
+                  checked={selectedCategories.includes(category)}
+                  onSelect={(e) => e.preventDefault()}
+                  onCheckedChange={(on) => setSelectedCategories((prev) => (on ? [...prev, category] : prev.filter((c) => c !== category)))}
+                  className="cursor-pointer text-[13px]"
+                >
+                  {tr(category)}
+                </DropdownMenuCheckboxItem>
+              ))}
+              {selectedCategories.length > 0 && (
+                <>
+                  <DropdownMenuSeparator className="bg-border-default" />
+                  <DropdownMenuItem onClick={() => setSelectedCategories([])} className="cursor-pointer text-[13px] text-accent">{tr("Clear")}</DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+        <select aria-label={tr("Sort by")} value={sortBy} onChange={(e) => setSortBy(e.target.value as SortOption)} className={selectClass}>
+          {sortOptions.map((o) => <option key={o.key} value={o.key}>{tr(o.label)}</option>)}
+        </select>
+        <button
+          onClick={onRefresh}
+          disabled={refreshing}
+          className="h-10 w-10 flex items-center justify-center rounded-lg border border-border-default text-text-secondary hover:text-accent hover:border-accent/50 transition-colors cursor-pointer disabled:opacity-50"
+          title={lastUpdated ? tr('Last updated: {time}', { time: lastUpdated.toLocaleTimeString(locale()) }) : tr('Refresh feeds')}
+          aria-label={tr('Refresh feeds')}
+        >
+          <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
+        </button>
+        <DropdownMenu>
+          <DropdownMenuTrigger className="h-10 w-10 flex items-center justify-center rounded-lg border border-border-default text-text-secondary hover:text-text-primary cursor-pointer" aria-label={tr("More actions")}>
+            <MoreHorizontal size={16} />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="bg-bg-card border-border-default text-text-primary">
+            <DropdownMenuItem onClick={onForceReload} className="cursor-pointer"><RotateCcw size={14} /> {tr("Clear cache and reload all feeds from scratch")}</DropdownMenuItem>
+            {onSyncFeeds && (
+              <DropdownMenuItem onClick={onSyncFeeds} disabled={syncing} className="cursor-pointer"><CloudDownload size={14} /> {tr("Scrape RSS sources and fetch new articles now")}</DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
-      {/* Time range */}
-      <div className="mb-3 flex items-center gap-2 flex-wrap">
-        <span className="text-[11px] font-medium font-jetbrains uppercase tracking-[0.08em] text-[#636E7B] mr-1">
-          {tr("Window")}
-        </span>
-        {timeRangeOptions.map((option) => {
-          const active = timeRange === option.key;
-          return (
-            <button
-              key={option.key}
-              onClick={() => onTimeRangeChange(option.key)}
-              aria-pressed={active}
-              className={`
-                px-2.5 py-1 text-[11px] font-medium font-inter rounded-md
-                transition-all duration-200 cursor-pointer
-                ${active
-                  ? 'text-accent bg-accent-dim'
-                  : 'text-text-tertiary hover:text-text-secondary hover:bg-bg-elevated'
-                }
-              `}
-            >
-              {tr(option.label)}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Category filters */}
-      {categories.length > 0 && (
-        <div className="mb-3 flex items-center gap-2 flex-wrap">
-          <button
-            onClick={() => setSelectedCategories([])}
-            className={`
-              px-2.5 py-1 text-[11px] font-medium font-inter rounded-md
-              transition-all duration-200 cursor-pointer
-              ${selectedCategories.length === 0
-                ? 'text-accent bg-accent-dim'
-                : 'text-text-tertiary hover:text-text-secondary hover:bg-bg-elevated'
-              }
-            `}
-          >
-            {tr("All")}
-          </button>
-          {categories.map((category) => {
-            const active = selectedCategories.includes(category);
-            return (
-              <button
-                key={category}
-                onClick={() =>
-                  setSelectedCategories((prev) =>
-                    active ? prev.filter((c) => c !== category) : [...prev, category]
-                  )
-                }
-                className={`
-                  px-2.5 py-1 text-[11px] font-medium font-inter rounded-md
-                  transition-all duration-200 cursor-pointer
-                  ${active
-                    ? 'text-accent bg-accent-dim'
-                    : 'text-text-tertiary hover:text-text-secondary hover:bg-bg-elevated'
-                  }
-                `}
-              >
-                {tr(category)}
-              </button>
-            );
-          })}
-          {selectedCategories.length > 0 && (
-            <button
-              onClick={() => setSelectedCategories([])}
-              className="text-[11px] font-medium font-inter text-text-tertiary hover:text-accent transition-colors cursor-pointer"
-            >
-              {tr("Clear")}
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Article count */}
-      <div className="mb-3 flex items-center gap-2">
-        <span className="text-[11px] font-jetbrains uppercase tracking-[0.08em] text-text-tertiary">
+      {/* Count and freshness */}
+      <div className="mb-3 flex items-center gap-3 text-xs text-text-tertiary">
+        <span>
           {filteredAndSorted.length === 0
-            ? '0 articles'
+            ? tr('0 articles')
             : tr('{from}-{to} of {total} articles', { from: startIndex + 1, to: Math.min(startIndex + pageSize, filteredAndSorted.length), total: filteredAndSorted.length })}
         </span>
+        {lastUpdated && <span>· {tr("Updated")} {lastUpdated.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}</span>}
         {(syncing || refreshing) && (
-          <span className="text-[11px] font-jetbrains text-accent animate-pulse">
-            {syncing ? tr('Syncing RSS feeds...') : tr('Refreshing...')}
-          </span>
+          <span className="text-accent animate-pulse">{syncing ? tr('Syncing RSS feeds...') : tr('Refreshing...')}</span>
         )}
       </div>
 
-      {/* News Cards Grid */}
-      <motion.div
-        className="grid grid-cols-1 lg:grid-cols-2 gap-4"
-        initial="hidden"
-        animate="visible"
-        variants={{
-          hidden: {},
-          visible: {
-            transition: {
-              staggerChildren: 0.05,
-            },
-          },
-        }}
-      >
-        <AnimatePresence mode="popLayout" initial={false}>
+      {/* The list: one article per row, newest information first. */}
+      {filteredAndSorted.length > 0 ? (
+        <div className="border border-border-default rounded-xl overflow-hidden bg-bg-card/40">
           {paginatedArticles.map((article) => (
-            <NewsCard
+            <NewsRow
               key={article.id}
               article={article}
               isSelected={selectedArticleId === article.id}
-              isHot={hotIds.has(article.id)}
-              onClick={() => onSelectArticle(article.id)}
+              onCreatePost={() => onSelectArticle(article.id)}
             />
           ))}
-        </AnimatePresence>
-      </motion.div>
-
-      {filteredAndSorted.length === 0 && (
-        <div className="flex flex-col items-center justify-center py-20">
-          <p className="text-text-secondary text-sm font-inter">
-            {tr("No articles match your search")}
-          </p>
+        </div>
+      ) : (
+        <div className="flex flex-col items-center justify-center py-20 border border-dashed border-border-default rounded-xl">
+          <p className="text-text-secondary text-sm">{tr("No articles match your search")}</p>
         </div>
       )}
 
@@ -436,160 +307,101 @@ export default function NewsFeedTab({
             <button
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               disabled={page === 1}
-              className="p-1.5 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-elevated disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              className="p-2 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-elevated disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
               aria-label={tr("Previous page")}
             >
               <ChevronLeft size={18} />
             </button>
-            <span className="text-[11px] font-medium font-jetbrains text-text-secondary min-w-[90px] text-center">
+            <span className="text-xs text-text-secondary min-w-[90px] text-center">
               {tr("Page")} {page} {tr("of")} {totalPages}
             </span>
             <button
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               disabled={page === totalPages}
-              className="p-1.5 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-elevated disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              className="p-2 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-elevated disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
               aria-label={tr("Next page")}
             >
               <ChevronRight size={18} />
             </button>
           </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-jetbrains text-text-tertiary">{tr("Show")}</span>
+          <label className="flex items-center gap-2 text-xs text-text-tertiary">
+            {tr("Show")}
             <select
               value={pageSize}
               onChange={(e) => setPageSize(Number(e.target.value))}
-              className="bg-bg-input border border-border-default text-text-primary text-[11px] font-jetbrains rounded-md px-2 py-1 focus:outline-none focus:border-accent"
+              className="bg-bg-input border border-border-default text-text-primary text-xs rounded-md px-2 py-1 focus:outline-none focus:border-accent"
             >
               <option value={25}>25</option>
               <option value={50}>50</option>
               <option value={100}>100</option>
             </select>
-          </div>
+          </label>
         </div>
       )}
     </div>
   );
 }
 
-/* ─── News Card ─── */
+/* ─── News row ─── */
 
-interface NewsCardProps {
+const periodLabel: Record<TimeRange, string> = {
+  '24h': 'Last 24 hours',
+  '7d': 'Last 7 days',
+  '30d': 'Last 30 days',
+  all: 'All time',
+};
+
+interface NewsRowProps {
   article: NewsArticle;
   isSelected: boolean;
-  isHot: boolean;
-  onClick: () => void;
+  onCreatePost: () => void;
 }
 
-/* 50 cards re-rendered on every parent state change — a keystroke, a filter,
-   a poll. Their props are primitives plus a stable article object, so a
-   shallow comparison keeps all but the genuinely changed ones still. */
-const NewsCard = memo(function NewsCard({ article, isSelected, isHot, onClick }: NewsCardProps) {
+/* 50 rows re-rendered on every parent state change; their props are
+   primitives plus a stable article object, so memo keeps them still. */
+const NewsRow = memo(function NewsRow({ article, isSelected, onCreatePost }: NewsRowProps) {
   useI18n();
-  const dotColor = severityColor[article.severity] || 'bg-medium';
-
+  const sev = severityStyle[article.severity] ?? severityStyle.medium;
   return (
-    <motion.article
-      variants={{
-        hidden: { opacity: 0, y: 16 },
-        visible: { opacity: 1, y: 0 },
-      }}
-      /* AnimatePresence unmounts a card only once every animation on it has
-         settled, so the exit transition is declared here and kept short. A
-         spring was gating it: its numerical settle time ran ~1s, far past the
-         fade, leaving ~50 filtered-out cards mounted and animating at once.
-         With this many cards restraint reads better than flourish — a quick
-         fade out, then the survivors glide to their new slots. */
-      /* AnimatePresence unmounts a card only once every animation on it has
-         settled, so exit gets its own short transition rather than inheriting
-         the entrance timing. With ~50 cards changing at once a quick fade
-         reads calmer than a scale-and-slide on every one of them. */
-      exit={{ opacity: 0, transition: { duration: 0.14, ease: 'easeOut' } }}
-      transition={{
-        duration: 0.24,
-        ease: [0, 0, 0.2, 1] as [number, number, number, number],
-        layout: { duration: 0.26, ease: [0.22, 1, 0.36, 1] as [number, number, number, number] },
-      }}
-      layout
-      onClick={onClick}
-      className={`
-        relative p-4 rounded-card bg-bg-card border cursor-pointer
-        transition-all duration-200 ease-out
-        ${isSelected
-          ? 'border-accent border-l-[3px] shadow-accent-glow'
-          : 'border-border-default hover:border-[#30384A] hover:bg-bg-elevated'
-        }
-      `}
+    <article
+      className={`flex items-start gap-4 px-5 py-4 border-t border-border-subtle first:border-t-0 transition-colors
+        ${isSelected ? 'bg-accent/5' : 'hover:bg-bg-elevated/60'}`}
     >
-      {/* Row 1: Header */}
-      <div className="flex items-center gap-2 mb-2">
-        <span className={`w-2 h-2 rounded-full ${dotColor} shrink-0`} />
-        <span className="flex-1 text-[11px] font-medium font-jetbrains uppercase tracking-[0.08em] text-text-tertiary truncate">
-          {article.source}
-        </span>
-        <span className="text-[11px] font-medium font-jetbrains text-text-tertiary shrink-0">
-          {timeAgo(article.publishedAtIso ?? article.publishedAt)}
-        </span>
-      </div>
-
-      {/* Row 2: Title — clicking the card opens the post generator, which is
-          not what someone reaching for a headline expects. The title itself
-          links to the article, the way any reader does it. */}
-      <h3 className="text-base font-semibold font-inter leading-snug tracking-tight line-clamp-2 mb-1">
-        <a
-          href={article.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          title={tr("Read the original article")}
-          className="text-text-primary hover:text-accent hover:underline decoration-1 underline-offset-2 transition-colors"
-        >
-          {article.title}
-        </a>
-      </h3>
-
-      {/* Row 3: Publish date */}
-      <p className="text-[11px] font-medium font-jetbrains text-text-tertiary mb-2">
-        {article.publishedAtIso ? publishDate(article.publishedAtIso) : article.publishDate}
-      </p>
-
-      {/* Row 4: Summary */}
-      <p className="text-sm text-text-secondary font-inter leading-relaxed line-clamp-2 mb-3">
-        {article.summary}
-      </p>
-
-      {/* Row 5: Footer */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          {isHot && (
-            <span className="inline-flex items-center gap-1 px-2 py-1 bg-orange-500/10 text-orange-500 text-[11px] font-medium font-jetbrains uppercase tracking-wide rounded-pill">
-              <Thermometer size={12} />
-              {tr("Hot")}
-            </span>
-          )}
-          <span className="inline-flex items-center px-2 py-1 bg-accent-dim text-accent text-[11px] font-medium font-jetbrains uppercase tracking-wide rounded-pill">
-            {tr(article.category)}
-          </span>
-        </div>
-        <div className="flex items-center gap-3">
+      <span className={`shrink-0 mt-0.5 w-[70px] text-center py-1 rounded-md text-[11px] font-semibold ${sev.cls}`}>
+        {tr(sev.label)}
+      </span>
+      <div className="flex-1 min-w-0">
+        <h3 className="text-[15px] font-semibold leading-snug">
+          {/* The title links to the article, the way any reader expects. */}
           <a
             href={article.url}
             target="_blank"
             rel="noopener noreferrer"
-            title={tr("Open original article")}
-            onClick={(e) => e.stopPropagation()}
-            className="flex items-center gap-1 text-[11px] font-medium font-jetbrains text-accent hover:text-accent/80 transition-colors"
+            title={tr("Read the original article")}
+            className="text-text-primary hover:text-accent hover:underline decoration-1 underline-offset-2 transition-colors"
           >
-            <ExternalLink size={12} />
-            {tr("Source")}
+            {article.title}
           </a>
-          <span className="flex items-center gap-1.5 text-[11px] font-medium font-jetbrains text-text-tertiary">
-            <Clock size={12} />
-            {trMessage(article.readTime)}
+        </h3>
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-tertiary">
+          <span className="text-text-secondary">{article.source}</span>
+          <span aria-hidden>·</span>
+          <span className="lowercase" title={article.publishedAtIso ? publishDate(article.publishedAtIso) : article.publishDate}>
+            {timeAgo(article.publishedAtIso ?? article.publishedAt)}
           </span>
+          <span aria-hidden>·</span>
+          <span className="lowercase">{tr(article.category)}</span>
         </div>
+        {article.summary && (
+          <p className="mt-1.5 text-sm text-text-secondary leading-relaxed line-clamp-1">{article.summary}</p>
+        )}
       </div>
-    </motion.article>
-
+      <button
+        onClick={onCreatePost}
+        className="shrink-0 h-9 px-3 rounded-lg border border-border-default text-[13px] text-text-secondary hover:text-accent hover:border-accent/50 transition-colors cursor-pointer"
+      >
+        {tr("Create post")}
+      </button>
+    </article>
   );
 });

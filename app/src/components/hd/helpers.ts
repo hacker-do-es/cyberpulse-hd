@@ -33,3 +33,7 @@ export const TIMEZONES = [
   'America/Argentina/Buenos_Aires', 'America/Mexico_City', 'America/Bogota', 'America/Santiago',
   'America/Lima', 'America/Montevideo', 'America/Sao_Paulo', 'America/New_York', 'America/Los_Angeles', 'UTC',
 ];
+
+/* Height and look shared by toolbar selects, filter menus and icon buttons. */
+export const toolbarControlCls =
+  'h-10 rounded-lg border border-border-default bg-bg-input px-3 text-sm text-text-primary focus:outline-none focus:border-accent cursor-pointer';

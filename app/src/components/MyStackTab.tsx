@@ -1,11 +1,13 @@
 import { useState, useMemo, useEffect, memo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Search, Clock, RefreshCw, ExternalLink, Thermometer, ChevronLeft, ChevronRight, Server, Building2, TrendingUp, ShieldAlert, ShieldCheck, ShieldQuestion, Hourglass } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { Search, RefreshCw, ChevronLeft, ChevronRight, Server, Building2, ShieldAlert, ShieldCheck, ShieldQuestion, Hourglass } from 'lucide-react';
+import FilterMenu from './hd/FilterMenu';
+import { toolbarControlCls } from './hd/helpers';
 import type { AssetRef, TechStackNewsArticle, VulnStatus } from '@/services/apiService';
 import { AssetChips } from './hd/AssetManager';
 import { criticalityLabel } from './hd/assetLabels';
 import { timeAgo } from '@/lib/dateUtils';
-import { locale, tr, trMessage, useI18n } from '@/lib/i18n';
+import { locale, tr, useI18n } from '@/lib/i18n';
 
 interface MyStackTabProps {
   articles: TechStackNewsArticle[];
@@ -41,7 +43,7 @@ const VULN_RANK: Record<VulnStatus, number> = { affected: 4, unverified: 3, pend
 
 const VULN_FILTERS: { key: VulnFilter; label: string }[] = [
   { key: 'all', label: 'All' },
-  { key: 'affected', label: 'Affects you (verified)' },
+  { key: 'affected', label: 'Affects you' },
   { key: 'not_affected', label: 'Not affected' },
   { key: 'unverified', label: 'Unverified' },
   { key: 'no_cve', label: 'No CVE' },
@@ -54,17 +56,10 @@ const severityRank: Record<string, number> = {
   low: 1,
 };
 
-const severityColor: Record<string, string> = {
-  critical: 'bg-critical',
-  high: 'bg-high',
-  medium: 'bg-medium',
-  low: 'bg-low',
-};
-
 const sortOptions: { key: SortOption; label: string }[] = [
-  { key: 'score', label: 'RELEVANCE' },
-  { key: 'date', label: 'DATE' },
-  { key: 'severity', label: 'SEVERITY' },
+  { key: 'score', label: 'Most relevant' },
+  { key: 'date', label: 'Newest' },
+  { key: 'severity', label: 'By severity' },
 ];
 
 export default function MyStackTab({
@@ -280,527 +275,223 @@ export default function MyStackTab({
   }
 
   return (
-    <div className="h-full">
-      {/* Statistics Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
-        <div className="px-4 py-3 rounded-card bg-bg-card border border-border-default">
-          <div className="flex items-center gap-2 mb-1">
-            <TrendingUp size={16} className="text-accent" />
-            <span className="text-xs font-jetbrains uppercase tracking-wide text-text-tertiary">
-              {tr("Matched Articles")}
-            </span>
-          </div>
-          <p className="text-2xl font-bold font-inter text-text-primary">
-            {statistics.matchedArticles}
-          </p>
-          <p className="text-xs text-text-tertiary font-jetbrains mt-1">
-            {tr("from")} {statistics.totalArticles} {tr("total")}
-          </p>
-        </div>
+    <div className="max-w-5xl mx-auto pb-12">
+      {/* Version verdict: the filter that matters most, with its counts. */}
+      <div className="flex flex-wrap items-center gap-2 mb-3" role="group" aria-label={tr("Verification")}>
+        {VULN_FILTERS.map((f) => {
+          const active = vulnFilter === f.key;
+          const count = f.key === 'all' ? scoped.length : vulnCounts[f.key];
+          const tone = f.key === 'affected' && count > 0 ? 'text-critical' : '';
+          return (
+            <button
+              key={f.key}
+              onClick={() => setVulnFilter(f.key)}
+              aria-pressed={active}
+              className={`h-9 px-3.5 rounded-full border text-[13px] transition-colors cursor-pointer
+                ${active ? 'border-accent bg-accent/10 text-accent font-semibold' : `border-border-default text-text-secondary hover:text-text-primary ${tone}`}`}
+            >
+              {tr(f.label)} <span className="ml-1 text-xs opacity-75">{count}</span>
+            </button>
+          );
+        })}
+      </div>
 
-        <div className="px-4 py-3 rounded-card bg-bg-card border border-border-default">
-          <div className="flex items-center gap-2 mb-1">
-            <Server size={16} className="text-accent" />
-            <span className="text-xs font-jetbrains uppercase tracking-wide text-text-tertiary">
-              {tr("Technologies")}
-            </span>
-          </div>
-          <p className="text-2xl font-bold font-inter text-text-primary">
-            {Object.keys(statistics.byTechnology).length}
-          </p>
-          <p className="text-xs text-text-tertiary font-jetbrains mt-1">
-            {tr("in your stack")}
-          </p>
-        </div>
-
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <label className="relative flex-1 min-w-[220px]">
+          <span className="sr-only">{tr("Search articles...")}</span>
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary pointer-events-none" />
+          <input
+            type="text"
+            placeholder={tr("Search articles...")}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full h-10 pl-9 pr-3 bg-bg-input border border-border-default rounded-lg text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
+          />
+        </label>
+        {companies && (
+          <FilterMenu
+            label={tr("Companies")}
+            options={companyCounts.map((c) => ({ value: c.id, label: c.name, count: c.count }))}
+            selected={selectedCompanies}
+            onChange={setSelectedCompanies}
+          />
+        )}
+        <FilterMenu
+          label={tr("Technologies")}
+          options={technologies.map((t) => ({ value: t, label: t, count: techCounts[t] }))}
+          selected={selectedTech}
+          onChange={setSelectedTech}
+        />
+        <FilterMenu
+          label={tr("Assets")}
+          options={affectedAssets.map(({ asset, count }) => ({ value: asset.id, label: `${asset.name} · ${criticalityLabel(asset.criticality)}`, count }))}
+          selected={selectedAssets}
+          onChange={setSelectedAssets}
+        />
+        <FilterMenu
+          label={tr("Categories")}
+          options={categories.map((c) => ({ value: c, label: tr(c) }))}
+          selected={selectedCategories}
+          onChange={setSelectedCategories}
+        />
+        <select aria-label={tr("Sort by")} value={sortBy} onChange={(e) => setSortBy(e.target.value as SortOption)} className={toolbarControlCls}>
+          {sortOptions.map((o) => <option key={o.key} value={o.key}>{tr(o.label)}</option>)}
+        </select>
         <button
-          type="button"
-          onClick={() => setVulnFilter(vulnFilter === 'affected' ? 'all' : 'affected')}
-          className={`text-left px-4 py-3 rounded-card bg-bg-card border cursor-pointer transition-colors ${vulnFilter === 'affected' ? 'border-critical' : 'border-border-default hover:border-[#30384A]'}`}
-          title={tr('CVEs whose affected versions include a version installed on your assets')}
+          onClick={onRefresh}
+          disabled={refreshing}
+          className="h-10 w-10 flex items-center justify-center rounded-lg border border-border-default text-text-secondary hover:text-accent hover:border-accent/50 transition-colors cursor-pointer disabled:opacity-50"
+          title={lastUpdated ? tr('Last updated: {time}', { time: lastUpdated.toLocaleTimeString(locale()) }) : tr('Refresh')}
+          aria-label={tr('Refresh')}
         >
-          <div className="flex items-center gap-2 mb-1">
-            <ShieldAlert size={16} className="text-critical" />
-            <span className="text-xs font-jetbrains uppercase tracking-wide text-text-tertiary">
-              {tr("Confirmed vulnerabilities")}
-            </span>
-          </div>
-          <p className="text-2xl font-bold font-inter text-text-primary">
-            {vulnCounts.affected}
-          </p>
-          <p className="text-xs text-text-tertiary font-jetbrains mt-1">
-            {tr('{n} not affected · {u} unverified', { n: vulnCounts.not_affected, u: vulnCounts.unverified })}
-          </p>
+          <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
         </button>
       </div>
 
-      {/* Controls Row */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-4">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5">
-            {sortOptions.map((option) => (
-              <button
-                key={option.key}
-                onClick={() => setSortBy(option.key)}
-                className={`
-                  px-3 py-1.5 text-[13px] font-medium font-inter rounded-md
-                  transition-all duration-200 cursor-pointer
-                  ${sortBy === option.key
-                    ? 'text-accent bg-accent-dim'
-                    : 'text-text-tertiary hover:text-text-secondary hover:bg-bg-elevated'
-                  }
-                `}
-              >
-                {tr(option.label)}
-              </button>
-            ))}
-          </div>
-
-          <button
-            onClick={onRefresh}
-            disabled={refreshing}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium font-inter rounded-md text-accent bg-accent-dim hover:brightness-110 transition-all cursor-pointer disabled:opacity-50"
-            title={lastUpdated ? tr('Last updated: {time}', { time: lastUpdated.toLocaleTimeString(locale()) }) : tr('Refresh')}
-          >
-            <motion.span
-              animate={refreshing ? { rotate: 360 } : { rotate: 0 }}
-              transition={refreshing ? { duration: 1, repeat: Infinity, ease: 'linear' } : {}}
-            >
-              <RefreshCw size={14} />
-            </motion.span>
-            {refreshing ? tr('Updating...') : tr('Refresh')}
-          </button>
-        </div>
-
-        <div className="flex items-center gap-3">
-          {lastUpdated && (
-            <span className="text-[11px] font-jetbrains text-text-tertiary">
-              {tr("Updated")} {lastUpdated.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}
-            </span>
-          )}
-          <div className="relative w-full sm:w-60">
-            <Search
-              size={16}
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-tertiary pointer-events-none"
-            />
-            <input
-              type="text"
-              placeholder={tr("Search articles...")}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className={`
-                w-full pl-10 pr-4 py-2.5 bg-bg-input
-                border border-border-default rounded-input
-                text-sm text-text-primary font-inter
-                placeholder:text-text-tertiary
-                focus:outline-none focus:border-accent
-                focus:shadow-[0_0_0_2px_rgba(232, 83, 63,0.15)]
-                transition-all duration-200
-              `}
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Version verification filter */}
-      <div className="mb-3 flex items-center gap-2 flex-wrap">
-        <span className="text-[11px] font-medium font-jetbrains uppercase tracking-[0.08em] text-[#636E7B] mr-1">
-          {tr("Verification")}
-        </span>
-        {VULN_FILTERS.map(({ key, label }) => (
-          <button
-            key={key}
-            onClick={() => setVulnFilter(key)}
-            className={`px-2.5 py-1 text-[11px] font-medium font-inter rounded-md transition-all duration-200 cursor-pointer ${vulnFilter === key ? 'text-accent bg-accent-dim' : 'text-text-tertiary hover:text-text-secondary hover:bg-bg-elevated'}`}
-          >
-            {tr(label)}
-            {key !== 'all' && <span className="text-text-tertiary ml-1">({vulnCounts[key]})</span>}
-          </button>
-        ))}
-      </div>
-
-      {/* Technology filters */}
-      {technologies.length > 0 && (
-        <div className="mb-3 flex items-center gap-2 flex-wrap">
-          <span className="text-[11px] font-medium font-jetbrains uppercase tracking-[0.08em] text-[#636E7B] mr-1">
-            {tr("Technologies")}
-          </span>
-          <button
-            onClick={() => setSelectedTech([])}
-            className={`
-              px-2.5 py-1 text-[11px] font-medium font-inter rounded-md
-              transition-all duration-200 cursor-pointer
-              ${selectedTech.length === 0
-                ? 'text-accent bg-accent-dim'
-                : 'text-text-tertiary hover:text-text-secondary hover:bg-bg-elevated'
-              }
-            `}
-          >
-            {tr("All")}
-          </button>
-          {technologies.slice(0, 10).map((tech) => {
-            const active = selectedTech.includes(tech);
-            const count = techCounts[tech] || 0;
-            return (
-              <button
-                key={tech}
-                onClick={() =>
-                  setSelectedTech((prev) =>
-                    active ? prev.filter((t) => t !== tech) : [...prev, tech]
-                  )
-                }
-                className={`
-                  px-2.5 py-1 text-[11px] font-medium font-inter rounded-md
-                  transition-all duration-200 cursor-pointer
-                  ${active
-                    ? 'text-accent bg-accent-dim'
-                    : 'text-text-tertiary hover:text-text-secondary hover:bg-bg-elevated'
-                  }
-                `}
-              >
-                {tech} <span className="text-text-tertiary ml-1">({count})</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Company filters (all-companies view) */}
-      {companies && (
-        <div className="mb-3 flex items-center gap-2 flex-wrap">
-          <span className="text-[11px] font-medium font-jetbrains uppercase tracking-[0.08em] text-[#636E7B] mr-1">
-            {tr("Companies")}
-          </span>
-          <button
-            onClick={() => setSelectedCompanies([])}
-            className={`px-2.5 py-1 text-[11px] font-medium font-inter rounded-md transition-all duration-200 cursor-pointer ${selectedCompanies.length === 0 ? 'text-accent bg-accent-dim' : 'text-text-tertiary hover:text-text-secondary hover:bg-bg-elevated'}`}
-          >
-            {tr("All")} <span className="text-text-tertiary ml-1">({companies.length})</span>
-          </button>
-          {companyCounts.map((c) => {
-            const active = selectedCompanies.includes(c.id);
-            return (
-              <button
-                key={c.id}
-                onClick={() => setSelectedCompanies((prev) => (active ? prev.filter((id) => id !== c.id) : [...prev, c.id]))}
-                className={`px-2.5 py-1 text-[11px] font-medium font-jetbrains rounded-md transition-all duration-200 cursor-pointer ${active ? 'text-accent bg-accent-dim' : 'text-text-tertiary hover:text-text-secondary hover:bg-bg-elevated'}`}
-              >
-                <Building2 size={11} className="inline mr-1 -mt-0.5" />
-                {c.name} <span className="text-text-tertiary ml-1">({c.count})</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Affected asset filters */}
-      {affectedAssets.length > 0 && (
-        <div className="mb-3 flex items-center gap-2 flex-wrap">
-          <span className="text-[11px] font-medium font-jetbrains uppercase tracking-[0.08em] text-[#636E7B] mr-1">
-            {tr("Assets")}
-          </span>
-          <button
-            onClick={() => setSelectedAssets([])}
-            className={`px-2.5 py-1 text-[11px] font-medium font-inter rounded-md transition-all duration-200 cursor-pointer ${selectedAssets.length === 0 ? 'text-accent bg-accent-dim' : 'text-text-tertiary hover:text-text-secondary hover:bg-bg-elevated'}`}
-          >
-            {tr("All")}
-          </button>
-          {affectedAssets.slice(0, 12).map(({ asset, count }) => {
-            const active = selectedAssets.includes(asset.id);
-            return (
-              <button
-                key={asset.id}
-                title={criticalityLabel(asset.criticality)}
-                onClick={() => setSelectedAssets((prev) => (active ? prev.filter((id) => id !== asset.id) : [...prev, asset.id]))}
-                className={`px-2.5 py-1 text-[11px] font-medium font-jetbrains rounded-md transition-all duration-200 cursor-pointer ${active ? 'text-accent bg-accent-dim' : 'text-text-tertiary hover:text-text-secondary hover:bg-bg-elevated'}`}
-              >
-                <span className={`inline-block w-1.5 h-1.5 rounded-full mr-1.5 align-middle ${asset.criticality === 'high' ? 'bg-critical' : asset.criticality === 'medium' ? 'bg-medium' : 'bg-text-tertiary'}`} />
-                {asset.name} <span className="text-text-tertiary ml-1">({count})</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Category filters */}
-      {categories.length > 0 && (
-        <div className="mb-3 flex items-center gap-2 flex-wrap">
-          <span className="text-[11px] font-medium font-jetbrains uppercase tracking-[0.08em] text-[#636E7B] mr-1">
-            {tr("Categories")}
-          </span>
-          <button
-            onClick={() => setSelectedCategories([])}
-            className={`
-              px-2.5 py-1 text-[11px] font-medium font-inter rounded-md
-              transition-all duration-200 cursor-pointer
-              ${selectedCategories.length === 0
-                ? 'text-accent bg-accent-dim'
-                : 'text-text-tertiary hover:text-text-secondary hover:bg-bg-elevated'
-              }
-            `}
-          >
-            {tr("All")}
-          </button>
-          {categories.map((category) => {
-            const active = selectedCategories.includes(category);
-            return (
-              <button
-                key={category}
-                onClick={() =>
-                  setSelectedCategories((prev) =>
-                    active ? prev.filter((c) => c !== category) : [...prev, category]
-                  )
-                }
-                className={`
-                  px-2.5 py-1 text-[11px] font-medium font-inter rounded-md
-                  transition-all duration-200 cursor-pointer
-                  ${active
-                    ? 'text-accent bg-accent-dim'
-                    : 'text-text-tertiary hover:text-text-secondary hover:bg-bg-elevated'
-                  }
-                `}
-              >
-                {tr(category)}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Article count */}
-      <div className="mb-3 flex items-center gap-2">
-        <span className="text-[11px] font-jetbrains uppercase tracking-[0.08em] text-text-tertiary">
+      {/* Count and freshness */}
+      <div className="mb-3 flex items-center gap-3 text-xs text-text-tertiary">
+        <span>
           {filteredAndSorted.length === 0
-            ? '0 articles'
+            ? tr('0 articles')
             : tr('{from}-{to} of {total} articles', { from: startIndex + 1, to: Math.min(startIndex + pageSize, filteredAndSorted.length), total: filteredAndSorted.length })}
         </span>
-        {refreshing && (
-          <span className="text-[11px] font-jetbrains text-accent animate-pulse">
-            {tr("Refreshing...")}
-          </span>
-        )}
+        <span>· {tr('{n} technologies in your stack', { n: Object.keys(statistics.byTechnology).length || techStackCount })}</span>
+        {lastUpdated && <span>· {tr("Updated")} {lastUpdated.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}</span>}
+        {refreshing && <span className="text-accent animate-pulse">{tr('Refreshing...')}</span>}
       </div>
 
-      {/* News Cards Grid */}
-      <motion.div
-        className="grid grid-cols-1 lg:grid-cols-2 gap-4"
-        initial="hidden"
-        animate="visible"
-        variants={{
-          hidden: {},
-          visible: {
-            transition: {
-              staggerChildren: 0.05,
-            },
-          },
-        }}
-      >
-        <AnimatePresence mode="popLayout" initial={false}>
+      {filteredAndSorted.length > 0 ? (
+        <div className="border border-border-default rounded-xl overflow-hidden bg-bg-card/40">
           {paginatedArticles.map((article) => (
-            <StackNewsCard
+            <StackNewsRow
               key={article.id}
               article={article}
               isSelected={selectedArticleId === article.id}
-              onClick={() => onSelectArticle(article.id)}
+              onCreatePost={() => onSelectArticle(article.id)}
             />
           ))}
-        </AnimatePresence>
-      </motion.div>
-
-      {filteredAndSorted.length === 0 && (
-        <div className="flex flex-col items-center justify-center py-20">
-          <p className="text-text-secondary text-sm font-inter">
-            {tr("No articles match your filters")}
-          </p>
+        </div>
+      ) : (
+        <div className="flex flex-col items-center justify-center py-20 border border-dashed border-border-default rounded-xl">
+          <p className="text-text-secondary text-sm">{tr("No articles match your filters")}</p>
         </div>
       )}
 
-      {/* Pagination */}
       {filteredAndSorted.length > 0 && (
         <div className="mt-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <button
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               disabled={page === 1}
-              className="p-1.5 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-elevated disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              className="p-2 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-elevated disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
               aria-label={tr("Previous page")}
             >
               <ChevronLeft size={18} />
             </button>
-            <span className="text-[11px] font-medium font-jetbrains text-text-secondary min-w-[90px] text-center">
+            <span className="text-xs text-text-secondary min-w-[90px] text-center">
               {tr("Page")} {page} {tr("of")} {totalPages}
             </span>
             <button
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               disabled={page === totalPages}
-              className="p-1.5 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-elevated disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              className="p-2 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-elevated disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
               aria-label={tr("Next page")}
             >
               <ChevronRight size={18} />
             </button>
           </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-jetbrains text-text-tertiary">{tr("Show")}</span>
+          <label className="flex items-center gap-2 text-xs text-text-tertiary">
+            {tr("Show")}
             <select
               value={pageSize}
               onChange={(e) => setPageSize(Number(e.target.value))}
-              className="bg-bg-input border border-border-default text-text-primary text-[11px] font-jetbrains rounded-md px-2 py-1 focus:outline-none focus:border-accent"
+              className="bg-bg-input border border-border-default text-text-primary text-xs rounded-md px-2 py-1 focus:outline-none focus:border-accent"
             >
               <option value={25}>25</option>
               <option value={50}>50</option>
               <option value={100}>100</option>
             </select>
-          </div>
+          </label>
         </div>
       )}
     </div>
   );
 }
 
-/* ─── Stack News Card ─── */
+/* ─── Stack news row ─── */
 
-interface StackNewsCardProps {
+const severityStyle: Record<string, { label: string; cls: string }> = {
+  critical: { label: 'Critical', cls: 'bg-critical/15 text-critical' },
+  high: { label: 'High', cls: 'bg-high/15 text-high' },
+  medium: { label: 'Medium', cls: 'bg-medium/15 text-medium' },
+  low: { label: 'Low', cls: 'bg-bg-elevated text-text-secondary' },
+};
+
+interface StackNewsRowProps {
   article: TechStackNewsArticle;
   isSelected: boolean;
-  onClick: () => void;
+  onCreatePost: () => void;
 }
 
-const StackNewsCard = memo(function StackNewsCard({ article, isSelected, onClick }: StackNewsCardProps) {
+const StackNewsRow = memo(function StackNewsRow({ article, isSelected, onCreatePost }: StackNewsRowProps) {
   useI18n();
-  const dotColor = severityColor[article.severity] || 'bg-medium';
-
+  const sev = severityStyle[article.severity] ?? severityStyle.medium;
+  const techs = article.matchedTechnologies;
   return (
-    <motion.article
-      variants={{
-        hidden: { opacity: 0, y: 16 },
-        visible: { opacity: 1, y: 0 },
-      }}
-      exit={{ opacity: 0, transition: { duration: 0.14, ease: 'easeOut' } }}
-      transition={{
-        duration: 0.24,
-        ease: [0, 0, 0.2, 1] as [number, number, number, number],
-        layout: { duration: 0.26, ease: [0.22, 1, 0.36, 1] as [number, number, number, number] },
-      }}
-      layout
-      onClick={onClick}
-      className={`
-        relative p-4 rounded-card bg-bg-card border cursor-pointer
-        transition-all duration-200 ease-out
-        ${isSelected
-          ? 'border-accent border-l-[3px] shadow-accent-glow'
-          : 'border-border-default hover:border-[#30384A] hover:bg-bg-elevated'
-        }
-      `}
+    <article
+      className={`flex items-start gap-4 px-5 py-4 border-t border-border-subtle first:border-t-0 transition-colors
+        ${isSelected ? 'bg-accent/5' : 'hover:bg-bg-elevated/60'}`}
     >
-      {/* Match Score Badge */}
-      <div className="absolute top-3 right-3">
-        <span className="inline-flex items-center gap-1 px-2 py-1 bg-accent-dim text-accent text-[10px] font-bold font-jetbrains uppercase tracking-wide rounded-pill">
-          <Thermometer size={10} />
-          {Math.round(article.matchScore)}
-        </span>
-      </div>
-
-      {/* Row 1: Header */}
-      <div className="flex items-center gap-2 mb-2 pr-16">
-        <span className={`w-2 h-2 rounded-full ${dotColor} shrink-0`} />
-        <span className="flex-1 text-[11px] font-medium font-jetbrains uppercase tracking-[0.08em] text-text-tertiary truncate">
-          {article.source}
-        </span>
-        <span className="text-[11px] font-medium font-jetbrains text-text-tertiary shrink-0">
-          {timeAgo(article.publishedAtIso ?? article.publishedAt)}
-        </span>
-      </div>
-
-      {/* Row 2: Title */}
-      <h3 className="text-base font-semibold font-inter leading-snug tracking-tight line-clamp-2 mb-1">
-        <a
-          href={article.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          title={tr("Read the original article")}
-          className="text-text-primary hover:text-accent hover:underline decoration-1 underline-offset-2 transition-colors"
-        >
-          {article.title}
-        </a>
-      </h3>
-
-      {/* Row 3: Matched Technologies */}
-      <div className="flex items-center gap-1.5 mb-2 flex-wrap">
-        {article.matchedTechnologies.slice(0, 3).map((tech) => (
-          <span
-            key={tech}
-            className="inline-flex items-center px-2 py-0.5 bg-blue-500/10 text-blue-400 text-[10px] font-medium font-jetbrains uppercase tracking-wide rounded-pill"
-          >
-            {tech}
-          </span>
-        ))}
-        {article.matchedTechnologies.length > 3 && (
-          <span className="text-[10px] font-jetbrains text-text-tertiary">
-            +{article.matchedTechnologies.length - 3} {tr("more")}
-          </span>
-        )}
-      </div>
-
-      {/* Row 3a: Companies (all-companies view) */}
-      {(article.tenants?.length ?? 0) > 0 && (
-        <div className="flex items-center gap-1.5 mb-2 flex-wrap">
-          <span className="text-[10px] font-jetbrains uppercase tracking-wide text-text-tertiary">{tr("Companies")}</span>
-          {article.tenants!.map((t) => (
-            <span
-              key={t.id}
-              title={tr(VULN_STYLE[t.status].label)}
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-pill border text-[10px] font-medium font-jetbrains ${t.status === 'affected' ? VULN_STYLE.affected.cls : 'bg-bg-elevated text-text-secondary border-border-default'}`}
-            >
-              <Building2 size={10} />
-              {t.name}
-            </span>
-          ))}
-        </div>
-      )}
-
-      {/* Row 3b: Affected assets */}
-      {(article.affectedAssets?.length ?? 0) > 0 && (
-        <div className="flex items-center gap-1.5 mb-2 flex-wrap">
-          <span className="text-[10px] font-jetbrains uppercase tracking-wide text-text-tertiary">{tr("Affects")}</span>
-          <AssetChips assets={article.affectedAssets} max={5} />
-        </div>
-      )}
-
-      <VulnBlock article={article} />
-
-      {/* Row 4: Summary */}
-      <p className="text-sm text-text-secondary font-inter leading-relaxed line-clamp-2 mb-3">
-        {article.summary}
-      </p>
-
-      {/* Row 5: Footer */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center px-2 py-1 bg-accent-dim text-accent text-[11px] font-medium font-jetbrains uppercase tracking-wide rounded-pill">
-            {tr(article.category)}
-          </span>
-        </div>
-        <div className="flex items-center gap-3">
+      <span className={`shrink-0 mt-0.5 w-[70px] text-center py-1 rounded-md text-[11px] font-semibold ${sev.cls}`}>
+        {tr(sev.label)}
+      </span>
+      <div className="flex-1 min-w-0">
+        <h3 className="text-[15px] font-semibold leading-snug">
           <a
             href={article.url}
             target="_blank"
             rel="noopener noreferrer"
-            title={tr("Open original article")}
-            onClick={(e) => e.stopPropagation()}
-            className="flex items-center gap-1 text-[11px] font-medium font-jetbrains text-accent hover:text-accent/80 transition-colors"
+            title={tr("Read the original article")}
+            className="text-text-primary hover:text-accent hover:underline decoration-1 underline-offset-2 transition-colors"
           >
-            <ExternalLink size={12} />
-            {tr("Source")}
+            {article.title}
           </a>
-          <span className="flex items-center gap-1.5 text-[11px] font-medium font-jetbrains text-text-tertiary">
-            <Clock size={12} />
-            {trMessage(article.readTime)}
-          </span>
+        </h3>
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-tertiary">
+          <span className="text-text-secondary">{article.source}</span>
+          <span aria-hidden>·</span>
+          <span className="lowercase">{timeAgo(article.publishedAtIso ?? article.publishedAt)}</span>
+          <span aria-hidden>·</span>
+          <span className="text-accent/90">{techs.slice(0, 3).join(', ')}{techs.length > 3 ? ` ${tr('+{n} more', { n: techs.length - 3 })}` : ''}</span>
         </div>
+        <div className="mt-2">
+          <VulnBlock article={article} />
+        </div>
+        {(article.tenants?.length ?? 0) > 0 && (
+          <div className="mt-1 flex items-center gap-1.5 flex-wrap text-xs">
+            <span className="text-text-tertiary">{tr("Companies")}:</span>
+            {article.tenants!.map((t) => (
+              <span key={t.id} title={tr(VULN_STYLE[t.status].label)} className={t.status === 'affected' ? 'text-critical' : 'text-text-secondary'}>
+                {t.name}
+              </span>
+            ))}
+          </div>
+        )}
+        {(article.affectedAssets?.length ?? 0) > 0 && (
+          <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+            <span className="text-xs text-text-tertiary">{tr("Affects")}:</span>
+            <AssetChips assets={article.affectedAssets} max={5} />
+          </div>
+        )}
       </div>
-    </motion.article>
+      <button
+        onClick={onCreatePost}
+        className="shrink-0 h-9 px-3 rounded-lg border border-border-default text-[13px] text-text-secondary hover:text-accent hover:border-accent/50 transition-colors cursor-pointer"
+      >
+        {tr("Create post")}
+      </button>
+    </article>
   );
 });
 
@@ -836,7 +527,7 @@ function VulnBlock({ article }: { article: TechStackNewsArticle }) {
       : '';
 
   return (
-    <div className="mb-2 flex items-start gap-1.5 flex-wrap" onClick={(e) => e.stopPropagation()}>
+    <div className="flex items-start gap-1.5 flex-wrap">
       <span title={title || undefined} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-pill border text-[10px] font-semibold font-jetbrains uppercase tracking-wide ${style.cls}`}>
         <Icon size={11} />
         {tr(style.label)}
