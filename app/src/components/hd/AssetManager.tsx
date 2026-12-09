@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, ArchiveRestore, ChevronDown, Combine, Download, FileJson, FileUp, HardDrive, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { Archive, ArchiveRestore, ChevronDown, Combine, Download, FileJson, FileUp, HardDrive, MoreHorizontal, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { fetchTechStack, type AssetCriticality, type AssetRef, type TechStackItem } from '@/services/apiService';
 import { ASSET_CRITICALITIES, ASSET_TYPES, assetApi, type Asset, type AssetImportSummary, type AssetInput, type AssetType } from '@/services/hdApi';
 import { Panel, EmptyState, Field, Badge } from './ui';
@@ -117,6 +118,20 @@ function techLabel(t: TechStackItem): string {
 }
 
 /* "nginx 1.22.1" using the version installed on the asset when it has one. */
+/* A host can run dozens of technologies: show the first few and the count
+   of the rest, with the whole list on hover. */
+function TechList({ labels, max = 6 }: { labels: string[]; max?: number }) {
+  if (labels.length === 0) return <span className="text-text-tertiary">—</span>;
+  const shown = labels.slice(0, max);
+  const rest = labels.length - shown.length;
+  return (
+    <span title={rest > 0 ? labels.join(', ') : undefined}>
+      {shown.join(', ')}
+      {rest > 0 && <span className="text-text-tertiary"> {tr('+{n} more', { n: rest })}</span>}
+    </span>
+  );
+}
+
 function installedLabel(t: TechStackItem, versions: Record<number, string> | undefined): string {
   const v = versions?.[t.id] || t.version;
   return v ? `${t.technology} ${v}` : t.technology;
@@ -308,16 +323,25 @@ export default function AssetManager({ canEdit, refreshKey, onChanged }: { canEd
         </EmptyState>
       ) : (
         <div className="overflow-x-auto border border-border-default rounded-lg">
-          <table className="w-full text-sm">
+          {/* Fixed layout: long container names, hostnames and technology
+              lists wrap inside their column instead of widening the table. */}
+          <table className="w-full min-w-[720px] table-fixed text-sm">
+            <colgroup>
+              {canEdit && <col className="w-9" />}
+              <col className="w-[34%]" />
+              <col className="w-[104px]" />
+              <col className="w-[24%]" />
+              <col />
+              {canEdit && <col className="w-12" />}
+            </colgroup>
             <thead>
               <tr className="text-left text-[10px] font-jetbrains uppercase tracking-[0.08em] text-text-tertiary bg-bg-elevated">
-                {canEdit && <th className="px-2 py-2 w-8"><span className="sr-only">{tr('Select')}</span></th>}
+                {canEdit && <th className="px-2 py-2"><span className="sr-only">{tr('Select')}</span></th>}
                 <th className="px-3 py-2 font-medium">{tr('Asset')}</th>
                 <th className="px-3 py-2 font-medium">{tr('Criticality')}</th>
                 <th className="px-3 py-2 font-medium">{tr('Hostname / IP')}</th>
-                <th className="px-3 py-2 font-medium">{tr('Brand / model')}</th>
                 <th className="px-3 py-2 font-medium">{tr('Technologies')}</th>
-                {canEdit && <th className="px-3 py-2 w-20"><span className="sr-only">{tr('Actions')}</span></th>}
+                {canEdit && <th className="px-2 py-2"><span className="sr-only">{tr('Actions')}</span></th>}
               </tr>
             </thead>
             <tbody>
@@ -333,10 +357,11 @@ export default function AssetManager({ canEdit, refreshKey, onChanged }: { canEd
                       />
                     </td>
                   )}
-                  <td className="px-3 py-2">
+                  <td className="px-3 py-2 [overflow-wrap:anywhere]">
                     <div className="text-text-primary font-medium">{a.name}</div>
                     <div className="text-[11px] text-text-tertiary">
                       {assetTypeLabel(a.type)}{a.environment ? ` · ${a.environment}` : ''}
+                      {(a.brand || a.model) ? ` · ${[a.brand, a.model].filter(Boolean).join(' ')}` : ''}
                       {a.parentAssetId && assetName.get(a.parentAssetId) ? ` · ${tr('on {host}', { host: assetName.get(a.parentAssetId)! })}` : ''}
                       {a.agent && <span className="ml-1.5 align-middle"><Badge tone="accent">{tr('Agent')}</Badge></span>}
                       {a.retiredAt && <span className="ml-1.5 align-middle"><Badge tone="warn">{tr('Retired')}</Badge></span>}
@@ -351,70 +376,54 @@ export default function AssetManager({ canEdit, refreshKey, onChanged }: { canEd
                     )}
                   </td>
                   <td className="px-3 py-2"><CriticalityBadge value={a.criticality} /></td>
-                  <td className="px-3 py-2 text-text-secondary font-jetbrains text-xs">
+                  <td className="px-3 py-2 text-text-secondary font-jetbrains text-xs [overflow-wrap:anywhere]">
                     <div>{a.hostname ?? '—'}</div>
                     {a.ip && <div className="text-text-tertiary">{a.ip}</div>}
                   </td>
-                  <td className="px-3 py-2 text-text-secondary">{[a.brand, a.model].filter(Boolean).join(' ') || '—'}</td>
-                  <td className="px-3 py-2 text-text-secondary text-xs">
-                    {a.stackItemIds.length
-                      ? a.stackItemIds.map((id) => techById.get(id)).filter(Boolean).map((t) => installedLabel(t!, a.stackVersions)).join(', ')
-                      : <span className="text-text-tertiary">—</span>}
+                  <td className="px-3 py-2 text-text-secondary text-xs [overflow-wrap:anywhere]">
+                    <TechList labels={a.stackItemIds.map((id) => techById.get(id)).filter(Boolean).map((t) => installedLabel(t!, a.stackVersions))} />
                   </td>
                   {canEdit && (
-                    <td className="px-2 py-2 w-8">
-                      {/* Stacked: three icons side by side pushed the table past its width. */}
-                      <div className="flex flex-col items-center gap-0.5">
-                      <a
-                        href={`/api/assets/${a.id}/sbom`}
-                        download
-                        className="inline-block p-1.5 rounded text-text-tertiary hover:text-accent hover:bg-accent/10"
-                        aria-label={tr('SBOM of {name}', { name: a.name })}
-                        title={tr('SBOM of {name}', { name: a.name })}
-                      >
-                        <FileJson size={14} />
-                      </a>
-                      <button
-                        onClick={() => setEditing({
-                          id: a.id,
-                          values: {
-                            name: a.name, type: a.type, criticality: a.criticality, environment: a.environment ?? '', hostname: a.hostname ?? '',
-                            ip: a.ip ?? '', brand: a.brand ?? '', model: a.model ?? '', owner: a.owner ?? '', notes: a.notes ?? '', stackItemIds: a.stackItemIds,
-                            stackVersions: { ...(a.stackVersions ?? {}) },
-                          },
-                        })}
-                        className="p-1.5 rounded text-text-tertiary hover:text-accent hover:bg-accent/10 cursor-pointer"
-                        aria-label={tr('Edit {name}', { name: a.name })}
-                      >
-                        <Pencil size={14} />
-                      </button>
-                      {a.retiredAt ? (
-                        <button
-                          onClick={() => void reactivate(a)}
+                    <td className="px-2 py-2 text-center">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
                           className="p-1.5 rounded text-text-tertiary hover:text-accent hover:bg-accent/10 cursor-pointer"
-                          aria-label={tr('Put {name} back in service', { name: a.name })}
-                          title={tr('Put back in service')}
+                          aria-label={tr('Actions for {name}', { name: a.name })}
                         >
-                          <ArchiveRestore size={14} />
-                        </button>
-                      ) : (
-                        <button
-                          onClick={() => setRetiring({ asset: a, reason: '' })}
-                          className="p-1.5 rounded text-text-tertiary hover:text-medium hover:bg-medium/10 cursor-pointer"
-                          aria-label={tr('Retire {name}', { name: a.name })}
-                          title={tr('Retire: it no longer exists')}
-                        >
-                          <Archive size={14} />
-                        </button>
-                      )}
-                      <button
-                        onClick={() => setConfirmDelete(a)}
-                        className="p-1.5 rounded text-text-tertiary hover:text-critical hover:bg-critical/10 cursor-pointer"
-                        aria-label={tr('Remove {name}', { name: a.name })}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                      </div>
+                          <MoreHorizontal size={16} />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="bg-bg-card border-border-default text-text-primary">
+                          <DropdownMenuItem
+                            className="cursor-pointer"
+                            onClick={() => setEditing({
+                              id: a.id,
+                              values: {
+                                name: a.name, type: a.type, criticality: a.criticality, environment: a.environment ?? '', hostname: a.hostname ?? '',
+                                ip: a.ip ?? '', brand: a.brand ?? '', model: a.model ?? '', owner: a.owner ?? '', notes: a.notes ?? '', stackItemIds: a.stackItemIds,
+                                stackVersions: { ...(a.stackVersions ?? {}) },
+                              },
+                            })}
+                          >
+                            <Pencil size={14} /> {tr('Edit')}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem asChild className="cursor-pointer">
+                            <a href={`/api/assets/${a.id}/sbom`} download><FileJson size={14} /> {tr('Download SBOM')}</a>
+                          </DropdownMenuItem>
+                          {a.retiredAt ? (
+                            <DropdownMenuItem className="cursor-pointer" onClick={() => void reactivate(a)}>
+                              <ArchiveRestore size={14} /> {tr('Put back in service')}
+                            </DropdownMenuItem>
+                          ) : (
+                            <DropdownMenuItem className="cursor-pointer" onClick={() => setRetiring({ asset: a, reason: '' })}>
+                              <Archive size={14} /> {tr('Retire: it no longer exists')}
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuSeparator className="bg-border-default" />
+                          <DropdownMenuItem className="cursor-pointer text-critical focus:text-critical" onClick={() => setConfirmDelete(a)}>
+                            <Trash2 size={14} /> {tr('Remove')}
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </td>
                   )}
                 </tr>
