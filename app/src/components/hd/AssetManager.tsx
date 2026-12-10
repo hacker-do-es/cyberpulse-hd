@@ -257,20 +257,26 @@ export default function AssetManager({ canEdit, refreshKey, onChanged }: { canEd
     <Panel
       title={tr('Assets')}
       icon={<HardDrive size={18} />}
-      description={tr("The company's servers, devices, apps and services. Link each one to the technologies it runs and news will say which assets it affects.")}
       actions={
         <>
-          <Button asChild variant="outline" size="sm" className="border-border-default bg-transparent text-text-secondary">
-            <a href="/api/assets/export.csv"><Download size={14} /> {tr('Export CSV')}</a>
-          </Button>
-          <Button asChild variant="outline" size="sm" className="border-border-default bg-transparent text-text-secondary">
-            <a href="/api/assets/sbom" download title={tr('Software bill of materials of every asset (CycloneDX 1.5 JSON), for audits and customers')}><FileJson size={14} /> {tr('Export SBOM')}</a>
-          </Button>
-          {canEdit && (
-            <Button variant="outline" size="sm" className="border-border-default bg-transparent text-text-secondary" onClick={() => setImportOpen(true)}>
-              <FileUp size={14} /> {tr('Import CSV')}
-            </Button>
-          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm" className="border-border-default bg-transparent text-text-secondary">
+                {tr('Import / export')} <ChevronDown size={14} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="bg-bg-card border-border-default text-text-primary">
+              <DropdownMenuItem asChild className="cursor-pointer">
+                <a href="/api/assets/export.csv"><Download size={14} /> {tr('Export CSV')}</a>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild className="cursor-pointer">
+                <a href="/api/assets/sbom" download title={tr('Software bill of materials of every asset (CycloneDX 1.5 JSON), for audits and customers')}><FileJson size={14} /> {tr('Export SBOM')}</a>
+              </DropdownMenuItem>
+              {canEdit && (
+                <DropdownMenuItem onClick={() => setImportOpen(true)} className="cursor-pointer"><FileUp size={14} /> {tr('Import CSV')}</DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
           {canEdit && picked.length >= 2 && (
             <Button variant="outline" size="sm" className="border-accent/50 bg-transparent text-accent" onClick={() => setMergeIds(picked)}>
               <Combine size={14} /> {tr('Merge {n}', { n: picked.length })}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Check, Download, FileUp, Pencil, Plus, Server, Trash2, Upload, X } from 'lucide-react';
+import { Check, ChevronDown, Download, FileUp, Pencil, Plus, Server, Trash2, Upload, X } from 'lucide-react';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,6 +19,8 @@ export default function StackManager({ canEdit, refreshKey, onChanged }: { canEd
   const [filter, setFilter] = useState('');
   const [form, setForm] = useState({ technology: '', version: '', vendor: '', category: '' });
   const [adding, setAdding] = useState(false);
+  /* The add form stays folded until asked for: most visits are to read the list. */
+  const [showForm, setShowForm] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [editing, setEditing] = useState<{ id: number; technology: string; version: string; vendor: string; category: string; cpe: string; assetIds: number[] } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -113,26 +116,37 @@ export default function StackManager({ canEdit, refreshKey, onChanged }: { canEd
     <Panel
       title={tr("Technology stack")}
       icon={<Server size={18} />}
-      description={tr("News is matched against these technologies, both on the My Stack tab and in the channel digests.")}
       actions={
         <>
-          <Button asChild variant="outline" size="sm" className="border-border-default bg-transparent text-text-secondary">
-            <a href="/api/tech-stack/export.csv"><Download size={14} /> {tr("Export CSV")}</a>
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm" className="border-border-default bg-transparent text-text-secondary">
+                CSV <ChevronDown size={14} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="bg-bg-card border-border-default text-text-primary">
+              <DropdownMenuItem asChild className="cursor-pointer">
+                <a href="/api/tech-stack/export.csv"><Download size={14} /> {tr("Export CSV")}</a>
+              </DropdownMenuItem>
+              {canEdit && (
+                <DropdownMenuItem onClick={() => setImportOpen(true)} className="cursor-pointer"><FileUp size={14} /> {tr("Import CSV")}</DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
           {canEdit && (
-            <Button size="sm" onClick={() => setImportOpen(true)}>
-              <FileUp size={14} /> {tr("Import CSV")}
+            <Button size="sm" onClick={() => setShowForm((v) => !v)} aria-expanded={showForm}>
+              <Plus size={14} /> {tr("Add technology")}
             </Button>
           )}
         </>
       }
     >
-      {canEdit && (
+      {canEdit && showForm && (
         <form
           className="grid grid-cols-1 sm:grid-cols-[2fr_1fr_1.3fr_1.3fr_auto] gap-2 mb-5"
           onSubmit={(e) => { e.preventDefault(); void add(); }}
         >
-          <Input placeholder={tr("Technology *")} aria-label={tr("Technology")} value={form.technology} onChange={(e) => setForm({ ...form, technology: e.target.value })} className={inputCls} maxLength={100} />
+          <Input autoFocus placeholder={tr("Technology *")} aria-label={tr("Technology")} value={form.technology} onChange={(e) => setForm({ ...form, technology: e.target.value })} className={inputCls} maxLength={100} />
           <Input placeholder={tr("Version")} aria-label={tr("Version")} value={form.version} onChange={(e) => setForm({ ...form, version: e.target.value })} className={inputCls} maxLength={100} />
           <Input placeholder={tr("Vendor")} aria-label={tr("Vendor")} value={form.vendor} onChange={(e) => setForm({ ...form, vendor: e.target.value })} className={inputCls} maxLength={100} />
           <Input placeholder={tr("Category")} aria-label={tr("Category")} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className={inputCls} maxLength={100} />
@@ -143,7 +157,7 @@ export default function StackManager({ canEdit, refreshKey, onChanged }: { canEd
       )}
 
       {stack.length > 8 && (
-        <Input placeholder={tr('Filter {n} technologies…', { n: stack.length })} value={filter} onChange={(e) => setFilter(e.target.value)} className={`${inputCls} mb-3 max-w-xs`} />
+        <Input placeholder={tr('Filter {n} technologies…', { n: stack.length })} value={filter} onChange={(e) => setFilter(e.target.value)} className={`${inputCls} mb-3 max-w-sm`} />
       )}
 
       {loading ? (

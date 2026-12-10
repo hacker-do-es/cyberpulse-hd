@@ -31,9 +31,11 @@ export function Panel({ title, description, icon, actions, children }: {
 
 export function PageHeader({ title, subtitle }: { title: string; subtitle?: ReactNode }) {
   return (
-    <div className="mb-6">
-      <h1 className="font-rajdhani text-2xl font-bold text-text-primary tracking-wide">{title}</h1>
-      {subtitle && <p className="text-sm text-text-tertiary mt-1">{subtitle}</p>}
+    /* The top bar already names the screen and the side menu the company,
+       so the title is for screen readers; the subtitle introduces the page. */
+    <div className="mb-5">
+      <h2 className="sr-only">{title}</h2>
+      {subtitle && <p className="text-sm text-text-tertiary max-w-3xl">{subtitle}</p>}
     </div>
   );
 }

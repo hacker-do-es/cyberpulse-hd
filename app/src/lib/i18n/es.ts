@@ -1140,6 +1140,8 @@ export const ES: Record<string, string> = {
   'By severity': 'Por severidad',
   'By source': 'Por fuente',
   'Create post': 'Crear post',
+  'Add technology': 'Añadir tecnología',
+  'Import / export': 'Importar / exportar',
   '{n} technologies in your stack': '{n} tecnologías en tu stack',
   'External surface': 'Superficie externa',
   'External': 'Externa',
