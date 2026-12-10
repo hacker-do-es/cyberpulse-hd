@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FileText, HardDrive, History, Linkedin, Mail, Pencil, Plus, Radio, Send, Siren, Target, Trash2, Zap } from 'lucide-react';
+import { FileText, History, Linkedin, Mail, Pencil, Plus, Radio, Send, Trash2, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -84,12 +84,11 @@ export default function ChannelsTab() {
     <div className="max-w-5xl mx-auto pb-12">
       <PageHeader
         title={tr("Output channels")}
-        subtitle={<>{tr("Each channel receives a digest of new security news that matches")} <strong className="text-text-secondary">{me?.activeTenant?.name}</strong>{tr("'s stack, on its own schedule (")}{tz}).</>}
+        subtitle={<>{tr("Each channel receives a digest of new security news that matches")} <strong className="text-text-secondary">{me?.activeTenant?.name}</strong>{tr("'s stack, on its own schedule (")}{tz}). {tr('Articles are never sent twice to the same channel; when nothing new matches, nothing is sent.')}</>}
       />
       <Panel
         title={tr("Channels")}
         icon={<Radio size={18} />}
-        description={tr("Slack, Rocket.Chat and Discord webhooks, a Telegram bot, or email through your own SMTP server. Articles are never sent twice to the same channel; when nothing new matches, nothing is sent.")}
         actions={canManage ? <Button size="sm" onClick={() => setEditing('new')}><Plus size={14} /> {tr("New channel")}</Button> : undefined}
       >
         {loading ? (
@@ -104,17 +103,25 @@ export default function ChannelsTab() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-rajdhani text-base font-semibold text-text-primary">{c.name}</span>
-                      <Badge tone="accent">{c.type === 'email' && <Mail size={10} />}{c.type === 'linkedin' && <Linkedin size={10} />} {TYPE_LABEL[c.type]}</Badge>
-                      {c.type === 'linkedin' && c.linkedin?.requireApproval && <Badge>{tr('Needs approval')}</Badge>}
+                      <span className="inline-flex items-center gap-1 text-xs text-text-tertiary">
+                        {c.type === 'email' && <Mail size={12} />}{c.type === 'linkedin' && <Linkedin size={12} />}{TYPE_LABEL[c.type]}
+                      </span>
                       {!c.active && <Badge>{tr("Paused")}</Badge>}
-                      {c.useAi && <Badge><Zap size={10} /> {tr("AI summary")}</Badge>}
-                      {c.type !== 'linkedin' && c.verifiedOnly && <Badge tone="accent">{tr("Confirmed CVEs only")}</Badge>}
-                      {c.type !== 'linkedin' && c.includeFindings && <Badge><Target size={10} /> {tr("Asset vulnerabilities")}</Badge>}
-                      {c.type !== 'linkedin' && c.urgentKev && <Badge tone="bad"><Siren size={10} /> {tr("Urgent KEV alerts")}</Badge>}
-                      {c.type === 'email' && c.monthlyReport && <Badge tone="accent"><FileText size={10} /> {tr("Monthly report")}</Badge>}
-                      {c.includeAssets && <Badge tone="warn"><HardDrive size={10} /> {tr("Lists assets")}</Badge>}
-                      {c.minAssetCriticality && <Badge>{tr('Assets ≥ {level}', { level: criticalityLabel(c.minAssetCriticality) })}</Badge>}
+                      {c.type === 'linkedin' && c.linkedin?.requireApproval && <Badge>{tr('Needs approval')}</Badge>}
                     </div>
+                    {/* What the digest includes, as one quiet line rather than a row of coloured badges. */}
+                    {(() => {
+                      const opts = [
+                        c.useAi && tr("AI summary"),
+                        c.type !== 'linkedin' && c.verifiedOnly && tr("Confirmed CVEs only"),
+                        c.type !== 'linkedin' && c.includeFindings && tr("Asset vulnerabilities"),
+                        c.type !== 'linkedin' && c.urgentKev && tr("Urgent KEV alerts"),
+                        c.type === 'email' && c.monthlyReport && tr("Monthly report"),
+                        c.includeAssets && tr("Lists assets"),
+                        c.minAssetCriticality && tr('Assets ≥ {level}', { level: criticalityLabel(c.minAssetCriticality) }),
+                      ].filter(Boolean) as string[];
+                      return opts.length > 0 ? <div className="mt-1 text-xs text-text-secondary">{opts.join(' · ')}</div> : null;
+                    })()}
                     <div className="mt-1 text-xs text-text-tertiary font-jetbrains truncate">{trMessage(c.webhookHint)}</div>
                     <div className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-x-6 gap-y-1 text-xs">
                       <span className="text-text-secondary">{describeSchedule(c.schedule)} · {tr(SEVERITY_LABEL[c.minSeverity])} {tr("· max")} {c.maxItems}</span>

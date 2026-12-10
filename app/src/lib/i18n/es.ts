@@ -1140,6 +1140,7 @@ export const ES: Record<string, string> = {
   'By severity': 'Por severidad',
   'By source': 'Por fuente',
   'Create post': 'Crear post',
+  'Articles are never sent twice to the same channel; when nothing new matches, nothing is sent.': 'Nunca se envía dos veces la misma noticia al mismo canal; si no hay nada nuevo, no se envía nada.',
   '{n} saved posts': '{n} posts guardados',
   '100-150 words': '100-150 palabras',
   '200-250 words': '200-250 palabras',
