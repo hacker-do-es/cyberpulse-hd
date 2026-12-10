@@ -347,11 +347,11 @@ function HistoryCard({
 
         {/* Badges */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <span className="px-2 py-[2px] text-[10px] font-medium font-jetbrains uppercase tracking-[0.08em] bg-accent-dim text-accent rounded-pill">
-            {post.tone}
+          <span className="px-2 py-[2px] text-[11px] font-medium bg-bg-elevated text-text-secondary rounded-pill">
+            {tr(post.tone)}
           </span>
-          <span className="px-2 py-[2px] text-[10px] font-medium font-jetbrains uppercase tracking-[0.08em] bg-accent-dim text-accent rounded-pill">
-            {post.format}
+          <span className="px-2 py-[2px] text-[11px] font-medium bg-bg-elevated text-text-secondary rounded-pill">
+            {tr(post.format)}
           </span>
         </div>
 
@@ -411,13 +411,13 @@ function HistoryCard({
 
             {/* Tags Row */}
             <div className="flex items-center gap-2 mt-4">
-              <span className="px-2 py-[2px] text-[10px] font-medium font-jetbrains uppercase tracking-[0.08em] bg-accent-dim text-accent rounded-pill">
-                {post.tone}
+              <span className="px-2 py-[2px] text-[11px] font-medium bg-bg-elevated text-text-secondary rounded-pill">
+                {tr(post.tone)}
               </span>
-              <span className="px-2 py-[2px] text-[10px] font-medium font-jetbrains uppercase tracking-[0.08em] bg-accent-dim text-accent rounded-pill">
-                {post.format}
+              <span className="px-2 py-[2px] text-[11px] font-medium bg-bg-elevated text-text-secondary rounded-pill">
+                {tr(post.format)}
               </span>
-              <span className="px-2 py-[2px] text-[10px] font-medium font-jetbrains uppercase tracking-[0.08em] bg-accent-dim text-accent rounded-pill">
+              <span className="px-2 py-[2px] text-[11px] font-medium bg-bg-elevated text-text-secondary rounded-pill">
                 {post.length}
               </span>
             </div>
@@ -583,10 +583,9 @@ export default function HistoryTab() {
   return (
     <div className="flex flex-col h-full">
       {/* Header */}
-      <div className="flex items-center justify-between mb-5">
-        <h1 className="text-2xl font-bold text-text-primary font-inter leading-tight tracking-[-0.02em]">
-          {tr("History")}
-        </h1>
+      <div className="flex items-center justify-between gap-3 mb-5">
+        {/* The top bar already says History; the count is the useful part. */}
+        <p className="text-sm text-text-tertiary">{tr('{n} saved posts', { n: posts.length })}</p>
 
         {/* Search Input */}
         <div className="relative">

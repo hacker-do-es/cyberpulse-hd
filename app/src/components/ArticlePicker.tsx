@@ -57,6 +57,13 @@ const chip = (active: boolean) =>
       : 'border-[#2A3140] text-[#8B949E] hover:border-[#636E7B]'
   }`;
 
+const PERIOD_LABEL: Record<TimeRange, string> = {
+  '24h': 'Last 24 hours',
+  '7d': 'Last 7 days',
+  '30d': 'Last 30 days',
+  all: 'All time',
+};
+
 const selectCls =
   'min-w-0 flex-1 bg-[#1A1F2E] border border-[#2A3140] rounded-lg h-8 px-2 text-[12px] font-inter text-[#E6EDF3] hover:border-[#636E7B] focus:outline-none focus:border-[#E8533F]';
 
@@ -191,21 +198,12 @@ export default function ArticlePicker(props: Props) {
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {timeRangeOptions.map((o) => (
-            <button
-              key={o.key}
-              type="button"
-              aria-pressed={range === o.key}
-              onClick={() => setRange(o.key)}
-              className={chip(range === o.key)}
-            >
-              {tr(o.label)}
-            </button>
-          ))}
-        </div>
-
         <div className="flex gap-2">
+          <select value={range} onChange={(e) => setRange(e.target.value as TimeRange)} aria-label={tr('Window')} className={selectCls}>
+            {timeRangeOptions.map((o) => (
+              <option key={o.key} value={o.key}>{tr(PERIOD_LABEL[o.key])}</option>
+            ))}
+          </select>
           <select value={source} onChange={(e) => setSource(e.target.value)} aria-label={tr('Source')} className={selectCls}>
             <option value="">{tr('All sources')}</option>
             {sources.map((s) => (

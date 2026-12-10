@@ -4,7 +4,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Sparkles,
   ExternalLink,
-  ArrowLeft,
   RefreshCw,
   ClipboardCopy,
   Save,
@@ -15,7 +14,6 @@ import {
   Globe,
   Check,
   AlertCircle,
-  FileText,
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
@@ -86,9 +84,9 @@ const toneLabel = (t: Tone) => {
 
 const lengthWordCount = (l: Length) => {
   switch (l) {
-    case 'short': return '~100-150 words';
-    case 'medium': return '~200-250 words';
-    case 'long': return '~300-400 words';
+    case 'short': return '100-150 words';
+    case 'medium': return '200-250 words';
+    case 'long': return '300-400 words';
   }
 };
 
@@ -697,82 +695,35 @@ export default function GeneratePostTab({ articles, selectedArticleId: propArtic
           <ArticlePicker mode="multi" articles={articles} stack={stack} selectedIds={selectedArticleIds} onChange={setSelectedArticleIds} />
         )}
 
-        {/* Article Preview Card (single article mode only) */}
+        {/* The chosen article, short: the list above already shows the rest. */}
         {!isDailyDigest && (
-          <motion.div
-            key={selectedArticle.id}
-            initial={{ opacity: 0, x: -20 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ duration: 0.4, ease: [0, 0, 0.2, 1] as [number, number, number, number] }}
-            className="bg-[#161B22] border border-[#2A3140] rounded-xl p-5"
-          >
-            {/* Header row */}
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full ${severityColor(selectedArticle.severity)}`} />
-                <span className="text-[11px] font-medium font-jetbrains uppercase tracking-[0.08em] text-[#636E7B]">
-                  {selectedArticle.source}
-                </span>
-              </div>
-              <span className="text-[11px] font-medium font-jetbrains uppercase tracking-[0.08em] text-[#636E7B]">
-                {timeAgo(selectedArticle.publishedAt)}
-              </span>
+          <div className="mt-4 bg-bg-card border border-border-default rounded-xl p-4">
+            <div className="flex items-center gap-2 text-xs text-text-tertiary">
+              <span className={`w-2 h-2 rounded-full ${severityColor(selectedArticle.severity)}`} />
+              <span className="text-text-secondary">{selectedArticle.source}</span>
+              <span aria-hidden>·</span>
+              <span className="lowercase">{timeAgo(selectedArticle.publishedAt)}</span>
             </div>
-
-            {/* Title */}
-            <h2 className="text-[18px] font-semibold font-inter text-[#E6EDF3] leading-[1.3] mb-3">
-              {selectedArticle.title}
-            </h2>
-
-            {/* Summary */}
-            <p className="text-[14px] font-inter text-[#8B949E] leading-[1.5] mb-4">
-              {selectedArticle.summary}
-            </p>
-
-            {/* Footer row */}
-            <div className="flex items-center justify-between">
-              <span className="inline-block px-2 py-1 text-[11px] font-medium font-jetbrains uppercase tracking-[0.08em] text-[#E8533F] bg-[rgba(232, 83, 63,0.1)] rounded-pill">
-                {selectedArticle.category}
-              </span>
-              <div className="flex items-center gap-1.5 text-[11px] font-medium font-jetbrains uppercase tracking-[0.08em] text-[#636E7B]">
-                <FileText size={12} />
-                {selectedArticle.readTime}
-              </div>
-            </div>
-          </motion.div>
-        )}
-
-        {/* Action buttons */}
-        <div className="flex items-center justify-between mt-4">
-          <Button
-            variant="ghost"
-            className="text-[#E8533F] hover:bg-[rgba(232, 83, 63,0.1)] font-inter text-sm font-medium px-4 py-2 h-auto rounded-button cursor-pointer"
-            onClick={onBackToNewsFeed}
-          >
-            <ArrowLeft size={16} />
-            {labels.backToNews}
-          </Button>
-          {!isDailyDigest && (
-            /* A real anchor rather than window.open: middle-click and "copy
+            <h2 className="mt-2 text-base font-semibold text-text-primary leading-snug">{selectedArticle.title}</h2>
+            <p className="mt-1.5 text-sm text-text-secondary leading-relaxed line-clamp-3">{selectedArticle.summary}</p>
+            {/* A real anchor rather than window.open: middle-click and "copy
                link address" work, and the article — which comes from a
-               third-party feed — never gets a handle on window.opener. */
-            <Button
-              asChild
-              variant="outline"
-              className="border-[#2A3140] text-[#E6EDF3] hover:bg-[#1A1F2E] hover:border-[#8B949E] font-inter text-sm font-medium px-4 py-2 h-auto rounded-button bg-transparent"
+               third-party feed — never gets a handle on window.opener. */}
+            <a
+              href={selectedArticle.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-3 inline-flex items-center gap-1.5 text-sm text-accent hover:underline underline-offset-2"
             >
-              <a href={selectedArticle.url} target="_blank" rel="noopener noreferrer">
-                {labels.openOriginal}
-                <ExternalLink size={16} />
-              </a>
-            </Button>
-          )}
-          {isDailyDigest && (
-            <span className="text-[11px] font-medium font-jetbrains uppercase tracking-[0.08em] text-[#636E7B]">
-              {selectedArticleIds.length} {labels.articlesWillBeIncluded}
-            </span>
-          )}
-        </div>
+              {labels.openOriginal} <ExternalLink size={14} />
+            </a>
+          </div>
+        )}
+        {isDailyDigest && (
+          <p className="mt-3 text-xs text-text-tertiary">
+            {selectedArticleIds.length} {labels.articlesWillBeIncluded}
+          </p>
+        )}
       </div>
 
       {/* ============ RIGHT COLUMN ============ */}
@@ -875,30 +826,24 @@ export default function GeneratePostTab({ articles, selectedArticleId: propArtic
             <label className="block text-[11px] font-medium font-jetbrains uppercase tracking-[0.08em] text-[#636E7B] mb-2">
               {labels.length}
             </label>
-            <RadioGroup
-              value={length}
-              onValueChange={(v) => setLength(v as Length)}
-              className="flex items-center gap-4"
-            >
+            <div role="radiogroup" aria-label={labels.length} className="grid grid-cols-3 gap-2">
               {(['short', 'medium', 'long'] as Length[]).map((l) => (
-                <div key={l} className="flex items-center gap-2">
-                  <RadioGroupItem
-                    value={l}
-                    id={`length-${l}`}
-                    className="border-[#2A3140] text-[#E8533F] data-[state=checked]:border-[#E8533F]"
-                  />
-                  <label
-                    htmlFor={`length-${l}`}
-                    className={`text-[13px] font-inter cursor-pointer ${
-                      length === l ? 'text-[#E6EDF3]' : 'text-[#8B949E]'
-                    }`}
-                  >
-                    {l === 'short' ? labels.short : l === 'medium' ? labels.medium : labels.long}{' '}
-                    <span className="text-[#636E7B]">({lengthWordCount(l)})</span>
-                  </label>
-                </div>
+                <button
+                  key={l}
+                  type="button"
+                  role="radio"
+                  aria-checked={length === l}
+                  onClick={() => setLength(l)}
+                  className={`rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer
+                    ${length === l ? 'border-accent bg-accent/10' : 'border-border-default hover:border-text-tertiary'}`}
+                >
+                  <span className={`block text-sm ${length === l ? 'text-text-primary font-semibold' : 'text-text-secondary'}`}>
+                    {l === 'short' ? labels.short : l === 'medium' ? labels.medium : labels.long}
+                  </span>
+                  <span className="block text-xs text-text-tertiary">{tr(lengthWordCount(l))}</span>
+                </button>
               ))}
-            </RadioGroup>
+            </div>
           </div>
 
           {/* Generate Button */}
