@@ -38,7 +38,7 @@ Es una plataforma **multiempresa**: cada cliente es una empresa con su propio st
 
 | | **Free** | **Full** |
 |---|---|---|
-| Noticias, My Stack y verificación de CVE por versión | ✓ | ✓ |
+| Noticias, Mi stack y verificación de CVE por versión | ✓ | ✓ |
 | Hallazgos priorizados con KEV y EPSS, estados y responsables | ✓ | ✓ |
 | Inventario a mano o por CSV, SBOM, fin de vida | hasta 25 activos y 50 tecnologías | sin límite |
 | Canales de entrega | 1 | sin límite |
@@ -50,11 +50,22 @@ Es una plataforma **multiempresa**: cada cliente es una empresa con su propio st
 | LinkedIn | | ✓ |
 | Proveedor de IA propio | | ✓ |
 
-Las empresas que se registran solas empiezan en **Free**; las que crea Hacker-Do, en **Full**. El superadmin cambia el plan desde **Companies**. Lo que no incluye el plan se ve con un candado y un aviso para pasar a Full, y el servidor lo rechaza igual (403 con código `PLAN_REQUIRED` o `PLAN_LIMIT`): no depende de ocultar botones. Los procesos automáticos (sincronización con GitHub, superficie externa, canales de LinkedIn) se saltean las empresas Free. Una empresa que baja de Full a Free conserva lo que tiene: puede editar y borrar, pero no crecer por encima de los límites. Todo está definido en un único archivo (`app/server/shared/plans.ts`) que usan el servidor y la interfaz.
+Las empresas que se registran solas empiezan en **Free**; las que crea Hacker-Do, en **Full**. El superadmin cambia el plan desde **Empresas**. Lo que no incluye el plan se ve con un candado y un aviso para pasar a Full, y el servidor lo rechaza igual (403 con código `PLAN_REQUIRED` o `PLAN_LIMIT`): no depende de ocultar botones. Los procesos automáticos (sincronización con GitHub, superficie externa, canales de LinkedIn) se saltean las empresas Free. Una empresa que baja de Full a Free conserva lo que tiene: puede editar y borrar, pero no crecer por encima de los límites. Todo está definido en un único archivo (`app/server/shared/plans.ts`) que usan el servidor y la interfaz.
 
 ## Recorrido por la aplicación
 
-La interfaz está en **español e inglés** (selector de idioma arriba a la derecha). Las solapas son: **News Feed**, **My Stack**, **Risk** (Gestión de riesgos), **Technologies**, **Assets**, **External surface**, **Agents**, **GitHub**, **Generate Post**, **History**, **Channels**, **Settings** y, para el superadmin, **Companies** y **Logs**. Cada usuario ve solo las solapas y los botones que su rol le permite. En pantallas de menos de ~1760 px solo la solapa activa muestra su nombre; el resto muestra el ícono, con el nombre al pasar el mouse.
+La interfaz está en **español e inglés** (selector de idioma arriba a la derecha). Un menú lateral agrupa todo en seis secciones, y las secciones con más de una pantalla muestran sus solapas en la barra superior:
+
+| Sección | Pantallas |
+|---|---|
+| **Noticias** | Todas · Mi stack |
+| **Riesgos** | Gestión de riesgos |
+| **Inventario** | Tecnologías · Activos · Superficie externa · Agentes · GitHub |
+| **Contenido** | Generar post · Historial |
+| **Canales** | Canales de entrega y cola de LinkedIn |
+| **Configuración** | Empresa · Fuentes de noticias |
+
+**Empresas** y **Logs** (superadmin y soporte) están en el menú del usuario, arriba a la derecha, junto con **Mi cuenta**. Cada usuario ve solo las secciones, solapas y botones que su rol le permite; el menú recuerda la última solapa abierta de cada sección. En pantallas chicas el menú lateral se abre con el botón ☰.
 
 ### Acceso seguro
 
@@ -80,26 +91,28 @@ Hay cinco roles:
 | `support` (Hacker-Do) | Elegir cualquier empresa y trabajar en ella como **operador**, y leer el log. No gestiona empresas, fuentes, usuarios ni integraciones. |
 | `admin` (del cliente) | Todo dentro de su empresa. Es el único que gestiona **usuarios** e **integraciones**: canales (crear, editar, pausar, borrar), proveedor de IA y ajustes, y conexión con LinkedIn (incluida la aprobación de posts). |
 | `operator` (del cliente) | El trabajo diario: cualquier operación sobre tecnologías y activos (alta, edición, borrado, importación CSV, fusión), tokens de agentes, ver los canales (con los secretos ocultos) y usar **Test** y **Send now**, generar posts con IA y ver su historial. |
-| `member` (del cliente, "Lector") | Solo lectura: noticias, My Stack, tecnologías, activos y agentes. |
+| `member` (del cliente, "Lector") | Solo lectura: noticias, Mi stack, tecnologías, activos y agentes. |
 
 Los permisos de cada rol están definidos en un único archivo (`app/server/shared/permissions.ts`) que usan tanto las guardas de cada endpoint como la interfaz.
 
 ### Feed de noticias
 
-La solapa **News Feed** (imagen de arriba) muestra todas las noticias recolectadas, con filtros por ventana de tiempo (24 h, 7 días, 30 días) y por categoría (vulnerabilidad, exploit, malware, data breach, phishing, compliance…), orden por relevancia, tendencia, fecha, severidad o fuente, y búsqueda libre. Las fuentes se activan o desactivan desde el panel lateral, y se pueden agregar fuentes RSS propias.
+**Noticias → Todas** (imagen de arriba) muestra todas las noticias recolectadas en una lista de lectura rápida: severidad, título, fuente, antigüedad, categoría, una línea de resumen y el botón **Crear post**. Una sola barra reúne la búsqueda, la ventana de tiempo (24 h, 7 días, 30 días o todo), las categorías (vulnerabilidad, exploit, malware, data breach, phishing, compliance…) y el orden (más relevantes, tendencia, más nuevas, por severidad o por fuente).
 
-### My Stack
+El selector **Fuentes: X de Y** de la barra superior oculta o muestra fuentes solo para esa vista (se recuerda en el navegador). Las fuentes de la instalación se gestionan en **Configuración → Fuentes de noticias**, donde también se agregan fuentes RSS propias.
 
-<p align="center"><img src="docs/screenshots/my-stack.png" alt="My Stack con activos afectados" width="820" /></p>
+### Mi stack
 
-Solo las noticias que afectan a las tecnologías de la empresa, con indicadores de cuántos artículos coinciden y cuántas **vulnerabilidades están confirmadas**. Cada noticia indica qué tecnologías coinciden, **qué activos afecta** (coloreados por criticidad) y su **veredicto**:
+<p align="center"><img src="docs/screenshots/my-stack.png" alt="Mi stack con activos afectados" width="820" /></p>
+
+**Noticias → Mi stack** muestra solo las noticias que afectan a las tecnologías de la empresa. Arriba, un botón por veredicto con su cantidad (Todas, Te afecta, No afecta, Sin verificar, Sin CVE). Cada noticia indica qué tecnologías coinciden, **qué activos afecta** (coloreados por criticidad) y su **veredicto**:
 
 - **Afectado:** la versión instalada en al menos un activo está dentro del rango vulnerable del CVE; se muestra la versión que lo corrige.
 - **No afectado:** todas las versiones instaladas están fuera del rango (por ejemplo, ya actualizadas).
 - **Sin verificar:** no hay versión cargada, la noticia no trae CVE o los datos del CVE no permiten decidirlo.
 - **Pendiente:** el CVE todavía se está descargando.
 
-Se puede filtrar por veredicto, por tecnología, por activo (ordenados por criticidad) o por categoría; la búsqueda también encuentra por nombre de activo.
+Además del veredicto, se puede filtrar por tecnología, por activo (ordenados por criticidad) y por categoría desde menús desplegables de selección múltiple; la búsqueda también encuentra por nombre de activo. Para el superadmin y soporte sin una empresa elegida, Mi stack suma las noticias de todas las empresas.
 
 El cruce exige coincidencia de palabra completa: "Go" no coincide con "governments", y los nombres ambiguos (Chrome, Windows, Office…) necesitan contexto. El fabricante suma relevancia, pero por sí solo no alcanza para una coincidencia.
 
@@ -107,7 +120,7 @@ El cruce exige coincidencia de palabra completa: "Go" no coincide con "governmen
 
 <p align="center"><img src="docs/screenshots/risk.png" alt="Gestión de riesgos" width="820" /></p>
 
-La solapa **Risk** ("Gestión de riesgos") reúne todos los **hallazgos** de la empresa: cada vulnerabilidad confirmada en un activo, venga de una noticia verificada, de un paquete revisado con OSV, de una alerta de Dependabot, de un producto en **fin de vida** o de la superficie externa. Arriba muestra cuántos hay abiertos por prioridad, cuántos están en el catálogo **KEV** de CISA (explotados activamente) y cuántos están fuera de SLA.
+**Riesgos** (Gestión de riesgos) reúne todos los **hallazgos** de la empresa: cada vulnerabilidad confirmada en un activo, venga de una noticia verificada, de un paquete revisado con OSV, de una alerta de Dependabot, de un producto en **fin de vida** o de la superficie externa. Arriba muestra cuántos hay abiertos por prioridad, cuántos están en el catálogo **KEV** de CISA (explotados activamente) y cuántos están fuera de SLA.
 
 Cada hallazgo tiene una **puntuación de riesgo** de 0 a 100:
 
@@ -132,11 +145,11 @@ El catálogo KEV y las puntuaciones EPSS se descargan cada día; los hallazgos s
 
 <p align="center"><img src="docs/screenshots/technologies.png" alt="Gestión de tecnologías" width="820" /></p>
 
-En **Technologies** el admin carga el software y los servicios que usa la empresa (tecnología, versión, fabricante, categoría) y los activos que corren cada uno:
+En **Inventario → Tecnologías** el admin o un operador carga el software y los servicios que usa la empresa (tecnología, versión, fabricante, categoría) y los activos que corren cada uno:
 
-- **Alta individual** desde el formulario superior.
+- **Alta individual** con **Agregar tecnología**.
 - **Edición en línea:** el lápiz convierte la fila en campos editables, incluido el selector de activos; Enter guarda y Esc cancela.
-- **Importación CSV** con vista previa antes de confirmar, en modo *añadir* o *reemplazar*. La columna opcional `assets` vincula activos (y crea los que no existan), también en filas que ya estaban.
+- **Importación CSV** (menú **CSV**) con vista previa antes de confirmar, en modo *añadir* o *reemplazar*. La columna opcional `assets` vincula activos (y crea los que no existan), también en filas que ya estaban.
 - **Exportación CSV** protegida contra inyección de fórmulas.
 - **Versión por activo:** cada activo puede correr una versión distinta de la misma tecnología (la que reporta el agente o la que se carga a mano); si no tiene, se usa la de la fila. El veredicto de los CVE se calcula con la versión de cada activo.
 - **CPE opcional** (`fabricante:producto`) para cuando el nombre de la tecnología no coincide con el que usan CVE.org y NVD.
@@ -145,12 +158,12 @@ En **Technologies** el admin carga el software y los servicios que usa la empres
 
 <p align="center"><img src="docs/screenshots/assets.png" alt="Gestión de activos" width="820" /></p>
 
-En **Assets** se registran los servidores, equipos, aplicaciones y servicios del cliente: nombre, tipo, **criticidad** (alta, media, baja), entorno, hostname, IPs, marca, modelo, responsable, notas y las tecnologías que corre cada uno, con la versión instalada en ese activo. La vinculación funciona en los dos sentidos (desde el activo o desde la fila de tecnología).
+En **Inventario → Activos** se registran los servidores, equipos, aplicaciones y servicios del cliente: nombre, tipo, **criticidad** (alta, media, baja), entorno, hostname, IPs, marca, modelo, responsable, notas y las tecnologías que corre cada uno, con la versión instalada en ese activo. La vinculación funciona en los dos sentidos (desde el activo o desde la fila de tecnología). La tabla se ajusta al ancho de la pantalla: marca y modelo van debajo del nombre, cada activo muestra sus primeras tecnologías (con "+N más") y las acciones de cada fila (editar, descargar SBOM, retirar o reactivar, eliminar) están en el menú **⋯**.
 
 - **Origen:** cada activo indica si lo inventarió un agente (con su sistema operativo, versión del agente y último reporte) o si se cargó a mano, y la lista se puede filtrar por origen.
 - **Contenedores:** cada contenedor Docker en ejecución que reporta un agente es un activo propio, de tipo `container`, colgado del host que lo corre.
 - **Fusionar duplicados:** cuando el agente da de alta un activo que ya estaba cargado a mano, CyberPulse sugiere la fusión (mismo hostname, nombre igual al hostname, nombre parecido o notas que mencionan el contenedor). También se pueden marcar varios activos y fusionarlos: un diálogo deja elegir campo por campo qué valor conservar, se unen las tecnologías y versiones, y el activo resultante sigue recibiendo los reportes del agente.
-- **Importación CSV** con vista previa: modo *agregar y actualizar* (cruza por nombre) o *reemplazar todos* (lista antes de confirmar los que se van a borrar). Avisa de filas inválidas y de tecnologías que no están en el stack.
+- **Importación CSV** (menú **Importar / exportar**) con vista previa: modo *agregar y actualizar* (cruza por nombre) o *reemplazar todos* (lista antes de confirmar los que se van a borrar). Avisa de filas inválidas y de tecnologías que no están en el stack.
 - **Exportación CSV** en el mismo formato, para editar en Excel y volver a importar.
 - **SBOM:** cada activo (o la empresa entera) se descarga como SBOM CycloneDX 1.5, con purl y CPE de cada componente.
 - **Fin de vida:** CyberPulse consulta cada día [endoflife.date](https://endoflife.date) para unos 50 productos (sistemas operativos, lenguajes, bases de datos, servidores web…) y marca como hallazgo cada versión instalada que ya no recibe parches.
@@ -160,7 +173,7 @@ Los nombres de los activos describen la superficie de ataque del cliente, así q
 
 ### Agentes de inventario
 
-En **Agents** se instalan y siguen los agentes que mantienen el inventario al día:
+En **Inventario → Agentes** se instalan y siguen los agentes que mantienen el inventario al día:
 
 1. **Crear un token** de inventario (con vencimiento opcional; hasta 20 tokens activos por empresa). Se muestra una sola vez; se guarda solo su hash.
 2. **Instalar el agente** con el comando que muestra la propia solapa, para Linux o Windows:
@@ -190,7 +203,7 @@ Los paquetes de Debian, Ubuntu y Alpine se verifican además con [OSV](https://o
 
 ### GitHub (plan Full)
 
-En **GitHub** el admin conecta la organización con un token fine-grained de solo lectura (o una GitHub App). Cada día, o con **Sincronizar ahora**, CyberPulse recorre los repositorios y:
+En **Inventario → GitHub** el admin conecta la organización con un token fine-grained de solo lectura (o una GitHub App). Cada día, o con **Sincronizar ahora**, CyberPulse recorre los repositorios y:
 
 - Crea un activo de tipo `repository` por repositorio.
 - Lee las **dependencias directas** de los manifiestos (npm, PyPI, Go, Composer, Cargo, RubyGems, Maven, NuGet, Dockerfile y compose, versiones de Node y Python, workflows) y las agrega al stack con su versión; las de desarrollo se ignoran. Las verifica con OSV.
@@ -200,7 +213,7 @@ Los forks y los repositorios archivados se pueden incluir o no, y una dependenci
 
 ### Superficie externa (plan Full)
 
-**External surface** muestra lo que cualquiera ve desde internet de los dominios de la empresa, sin escanear puertos. Para agregar un dominio hay que probar que es propio con un registro TXT. Una vez por día, o con **Revisar ahora**:
+**Inventario → Superficie externa** muestra lo que cualquiera ve desde internet de los dominios de la empresa, sin escanear puertos. Para agregar un dominio hay que probar que es propio con un registro TXT. Una vez por día, o con **Revisar ahora**:
 
 - Descubre los hosts en los registros públicos de certificados ([crt.sh](https://crt.sh)), en los hostnames de los activos y en el dominio y `www`.
 - Revisa solo los hosts con IP pública: certificado (vencido, por vencer en menos de 21 días, no confiable), HTTPS y redirección, HSTS y cabeceras de seguridad, versiones expuestas en los banners (y su fin de vida), entornos de desarrollo publicados y subdominios que se podrían tomar (*takeover*).
@@ -210,13 +223,13 @@ Cada problema se convierte en un hallazgo en Gestión de riesgos. Si el registro
 
 ### Verificación de CVE
 
-Cada 20 minutos CyberPulse descarga los CVE que mencionan las noticias del stack desde [CVE.org](https://www.cve.org) y [NVD](https://nvd.nist.gov) (más rápido con `NVD_API_KEY`), los guarda y calcula el veredicto de cada activo comparando su versión con los rangos afectados de cada producto. Los paquetes de distribución se revisan con OSV una vez por día y después de cada reporte de agente. El veredicto se ve en My Stack y decide qué llega a los canales.
+Cada 20 minutos CyberPulse descarga los CVE que mencionan las noticias del stack desde [CVE.org](https://www.cve.org) y [NVD](https://nvd.nist.gov) (más rápido con `NVD_API_KEY`), los guarda y calcula el veredicto de cada activo comparando su versión con los rangos afectados de cada producto. Los paquetes de distribución se revisan con OSV una vez por día y después de cada reporte de agente. El veredicto se ve en Mi stack y decide qué llega a los canales.
 
 ### Canales de entrega
 
 <p align="center"><img src="docs/screenshots/channel.png" alt="Configuración de un canal" width="820" /></p>
 
-En **Channels** cada empresa define uno o más destinos, cada uno con la guía paso a paso dentro del propio diálogo:
+En **Canales** cada empresa define uno o más destinos, cada uno con la guía paso a paso dentro del propio diálogo:
 
 | Tipo | Cómo se conecta |
 |---|---|
@@ -234,35 +247,39 @@ Para todos:
 - **Informe mensual** (canales de email): el PDF del mes anterior como adjunto, el día 1 a las 08:00 de la zona horaria de la empresa.
 - **Activos afectados:** opción para listar debajo de cada noticia los activos que afecta, con hostname e IP (por ejemplo `WEB01 · web01.example.com · 10.0.2.11 (alta)`), **apagada por defecto**, y opción para enviar solo las noticias que afecten activos de una criticidad mínima. Nunca disponible en LinkedIn.
 - **Cabecera y pie personalizados** (con `{company}` y `{count}`), para que el mensaje lleve la identidad del cliente.
-- Botones **Test** (mensaje de prueba) y **Send now**, más el **historial de envíos** de cada canal.
+- Botones **Probar** (mensaje de prueba) y **Enviar ahora**, más el **historial de envíos** de cada canal.
+
+Cada canal se ve como una tarjeta con su nombre y tipo, una línea con lo que incluye (por ejemplo "Solo CVEs confirmados · Vulnerabilidades de activos · Alertas urgentes KEV"), su horario y el próximo y último envío. Solo se destacan con etiqueta los estados que piden atención (pausado, requiere aprobación).
 
 El digest es de lectura rápida: agrupa las noticias por la criticidad de los activos afectados (críticos primero), con un resumen de severidades al principio, y cada noticia es una tarjeta con su severidad, CVSS, CVE, tecnología y versión instalada, versión que lo corrige y activos afectados. Nunca repite un artículo en el mismo canal y, si no hay novedades, no se envía.
 
-Los operadores pueden ver los canales y usar **Test** y **Send now**; crearlos, editarlos, pausarlos o borrarlos es solo para el admin.
+Los operadores pueden ver los canales y usar **Probar** y **Enviar ahora**; crearlos, editarlos, pausarlos o borrarlos es solo para el admin.
 
 ### LinkedIn
 
-LinkedIn es una integración, así que la gestionan los admins: cada admin conecta su propia cuenta desde **My account** (perfil personal) y, si la instalación tiene habilitada la app de Community Management, también las **Company Pages** que administra.
+LinkedIn es una integración, así que la gestionan los admins: cada admin conecta su propia cuenta desde **Mi cuenta** (perfil personal) y, si la instalación tiene habilitada la app de Community Management, también las **Company Pages** que administra.
 
-- **Canales de LinkedIn:** formato, tono, extensión e idioma de los posts, posts por ejecución y límite diario. Por defecto, los posts como Company Page pasan por una **cola de aprobación** (en Channels) donde un admin los aprueba, edita o rechaza; los del perfil personal se publican directo (configurable por canal). Un operador puede ejecutar el canal para proponer posts, pero no aprobarlos.
-- **Generate Post** permite a los admins publicar al momento o **programar** el post: queda en la misma cola y lo publica el servidor a la hora indicada.
+- **Canales de LinkedIn:** formato, tono, extensión e idioma de los posts, posts por ejecución y límite diario. Por defecto, los posts como Company Page pasan por una **cola de aprobación** (en Canales) donde un admin los aprueba, edita o rechaza; los del perfil personal se publican directo (configurable por canal). Un operador puede ejecutar el canal para proponer posts, pero no aprobarlos.
+- **Contenido → Generar post** permite a los admins publicar al momento o **programar** el post: queda en la misma cola y lo publica el servidor a la hora indicada.
 - Los tokens se guardan cifrados y nunca vuelven al navegador; si una conexión vence, el canal se pausa.
 
-### Posts e historial
+### Contenido
 
-**Generate Post** (admins y operadores) redacta, a partir de una o varias noticias (con buscador para elegirlas), un post listo para publicar, eligiendo formato, tono, extensión e idioma; con IA si la empresa tiene API key, o con plantillas si no. **History** guarda los posts generados para copiarlos o reutilizarlos.
+**Contenido → Generar post** (admins y operadores) redacta, a partir de una o varias noticias (con buscador y filtros de período, fuente y categoría para elegirlas), un post listo para publicar, eligiendo formato, tono, extensión (corto, medio o largo, con la cantidad de palabras de cada uno) e idioma; con IA si la empresa tiene API key, o con plantillas si no. El botón **Crear post** de cada noticia abre esta pantalla con la noticia ya elegida. **Contenido → Historial** guarda los posts generados para copiarlos o reutilizarlos.
 
-### Settings
+### Configuración
 
-Para los admins: **idioma del digest** (español o inglés), **zona horaria** de la empresa, **plazos de SLA**, **proveedor de IA** con su API key (se guarda cifrada y nunca vuelve al navegador; también acepta APIs compatibles con OpenAI) y los **usuarios** de la empresa con su rol (admin, operador o lector).
+**Configuración → Empresa**, para los admins: **idioma del digest** (español o inglés), **zona horaria** de la empresa, **plazos de SLA**, **proveedor de IA** con su API key (se guarda cifrada y nunca vuelve al navegador; también acepta APIs compatibles con OpenAI) y los **usuarios** de la empresa con su rol (admin, operador o lector).
 
-### Companies (superadmin)
+**Configuración → Fuentes de noticias** lista las fuentes con su cantidad de artículos y su estado; el superadmin las activa, desactiva, agrega (RSS propios) o borra para toda la instalación.
 
-Alta, renombrado, desactivación y borrado de empresas (el borrado pide escribir el nombre), **plan** de cada una (Free o Full), entrada a cualquiera de ellas, y el panel **Support users** para crear, desactivar o borrar las cuentas de soporte de Hacker-Do y resetear su contraseña o 2FA.
+### Empresas (superadmin)
+
+Desde el menú del usuario: alta, renombrado, desactivación y borrado de empresas (el borrado pide escribir el nombre), **plan** de cada una (Free o Full), entrada a cualquiera de ellas, y el panel **Usuarios de soporte** para crear, desactivar o borrar las cuentas de soporte de Hacker-Do y resetear su contraseña o 2FA.
 
 ### Logs (superadmin y soporte)
 
-La solapa **Logs** muestra el log del servidor y la **auditoría** de cada cambio (logins, altas y bajas, cambios de stack, activos, canales, usuarios, envíos), con usuario, empresa e IP real. Tiene filtros por nivel y origen, búsqueda, rango de fechas, modo en vivo y descarga en `.txt`. Los secretos se enmascaran antes de guardarse, y se conservan 14 días (máximo 50 000 líneas).
+**Logs**, en el menú del usuario, muestra el log del servidor y la **auditoría** de cada cambio (logins, altas y bajas, cambios de stack, activos, canales, usuarios, envíos), con usuario, empresa e IP real. Tiene filtros por nivel y origen, búsqueda, rango de fechas, modo en vivo y descarga en `.txt`. Los secretos se enmascaran antes de guardarse, y se conservan 14 días (máximo 50 000 líneas).
 
 ## Puesta en marcha (Docker)
 
@@ -273,7 +290,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Abrir `http://localhost:3001`, entrar con el superadmin, y en **Companies → New company** crear la primera empresa con su admin. Después borrar `CYBERPULSE_ADMIN_PASSWORD` del `.env`.
+Abrir `http://localhost:3001`, entrar con el superadmin, y en **Empresas → Nueva empresa** (menú del usuario) crear la primera empresa con su admin. Después borrar `CYBERPULSE_ADMIN_PASSWORD` del `.env`.
 
 > **Importante:** guardá una copia de `CYBERPULSE_SECRET`. Sin él no se pueden descifrar las API keys, los webhooks, los tokens de LinkedIn y Telegram, las contraseñas SMTP ni los secretos 2FA guardados.
 
@@ -322,7 +339,7 @@ docker exec -it cyberpulse npx tsx server/cli.ts list-users
 
 ## Configurar un canal
 
-El diálogo **Channels → New channel** trae la guía paso a paso de cada plataforma. En resumen:
+El diálogo **Canales → Nuevo canal** trae la guía paso a paso de cada plataforma. En resumen:
 
 **Slack**
 1. En [api.slack.com/apps](https://api.slack.com/apps): **Create New App → From scratch → Pick features**.
