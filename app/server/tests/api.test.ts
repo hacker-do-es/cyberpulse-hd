@@ -2973,11 +2973,11 @@ describe('self-service accounts', () => {
 
   it('is closed until mail and sign-up are configured', async () => {
     const anon = new Client();
-    expect((await anon.req('GET', '/api/auth/options')).body).toEqual({ signup: false, recovery: false });
+    expect((await anon.req('GET', '/api/auth/options')).body).toEqual({ signup: false, recovery: false, sso: false });
     const r = await anon.req('POST', '/api/auth/signup', { company: 'Nope', email: 'nope@example.com', password: PW });
     expect(r.status).toBe(403);
     Object.assign(process.env, env);
-    expect((await anon.req('GET', '/api/auth/options')).body).toEqual({ signup: true, recovery: true });
+    expect((await anon.req('GET', '/api/auth/options')).body).toEqual({ signup: true, recovery: true, sso: false });
   });
 
   it('signs up a free company, confirms the email by link and logs in', async () => {

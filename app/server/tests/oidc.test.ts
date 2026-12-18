@@ -83,7 +83,7 @@ beforeAll(async () => {
   const { getDb } = await import('../db/client');
   const { users } = await import('../db/schema');
   const { eq } = await import('drizzle-orm');
-  getDb().update(users).set({ active: false }).where(eq(users.id, off.id)).run();
+  getDb().update(users).set({ active: false }).where(eq(users.id, off)).run();
   expect(userRepository.findByUsername('offuser')?.active).toBe(false);
   server = app.listen(0);
   await new Promise((r) => server.once('listening', r));

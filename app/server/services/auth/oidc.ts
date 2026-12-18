@@ -48,16 +48,16 @@ interface Discovery {
 }
 
 type Fetch = typeof fetch;
-let fetchImpl: Fetch = (...a) => fetch(...a);
+let fetchImpl: Fetch = (input, init) => fetch(input, init);
 /* Tests swap the network. */
 export function setOidcFetch(f: Fetch | null): void {
-  fetchImpl = f ?? ((...a) => fetch(...a));
+  fetchImpl = f ?? ((input, init) => fetch(input, init));
   discoveryCache = null;
   jwksCache = null;
 }
 
 let discoveryCache: { at: number; issuer: string; d: Discovery } | null = null;
-let jwksCache: { at: number; uri: string; keys: JsonWebKey[] } | null = null;
+let jwksCache: { at: number; uri: string; keys: crypto.JsonWebKey[] } | null = null;
 const CACHE_MS = 60 * 60 * 1000;
 
 async function getJson(url: string, init?: RequestInit): Promise<Record<string, unknown>> {
@@ -82,10 +82,10 @@ async function discovery(cfg: OidcConfig): Promise<Discovery> {
   return d;
 }
 
-async function jwks(uri: string, refresh = false): Promise<JsonWebKey[]> {
+async function jwks(uri: string, refresh = false): Promise<crypto.JsonWebKey[]> {
   if (!refresh && jwksCache && jwksCache.uri === uri && Date.now() - jwksCache.at < CACHE_MS) return jwksCache.keys;
   const j = await getJson(uri);
-  const keys = Array.isArray(j.keys) ? j.keys as JsonWebKey[] : [];
+  const keys = Array.isArray(j.keys) ? j.keys as crypto.JsonWebKey[] : [];
   jwksCache = { at: Date.now(), uri, keys };
   return keys;
 }
@@ -132,8 +132,8 @@ export async function verifyIdToken(token: string, cfg: OidcConfig, d: Discovery
   const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString()) as { alg?: string; kid?: string };
   const alg = ALGS[header.alg ?? ''];
   if (!alg) throw new Error(`id_token: alg ${header.alg} not allowed`);
-  const pick = (keys: JsonWebKey[]) => keys.filter((k) => (!header.kid || (k as { kid?: string }).kid === header.kid)
-    && (k as { use?: string }).use !== 'enc' && (alg.ec ? k.kty === 'EC' : k.kty === 'RSA'));
+  const pick = (keys: crypto.JsonWebKey[]) => keys.filter((k) => (!header.kid || k.kid === header.kid)
+    && k.use !== 'enc' && (alg.ec ? k.kty === 'EC' : k.kty === 'RSA'));
   let candidates = pick(await jwks(d.jwks_uri));
   if (!candidates.length) candidates = pick(await jwks(d.jwks_uri, true)); // key rotation
   const data = Buffer.from(`${parts[0]}.${parts[1]}`);
