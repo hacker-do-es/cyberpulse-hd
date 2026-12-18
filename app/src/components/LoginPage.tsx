@@ -19,6 +19,19 @@ export function accountLinkInUrl(): { verify: string | null; reset: string | nul
   return { verify: q.get('verify'), reset: q.get('reset'), forgot: q.get('forgot') === '1' };
 }
 
+/* Back from "Sign in with Hacker-Do" without a session: ?sso=<reason>. */
+const SSO_ERRORS: Record<string, string> = {
+  not_linked: 'Your Hacker-Do account is not linked to a CyberPulse user. Sign in with your username and password.',
+  denied: 'The Hacker-Do sign-in was cancelled.',
+  expired: 'The Hacker-Do sign-in took too long. Try again.',
+  error: 'The Hacker-Do sign-in is not available right now. Sign in with your username and password.',
+};
+
+function ssoErrorInUrl(): string | null {
+  const v = new URLSearchParams(window.location.search).get('sso');
+  return v ? SSO_ERRORS[v] ?? SSO_ERRORS.error : null;
+}
+
 function clearLinkFromUrl() {
   window.history.replaceState(null, '', window.location.pathname);
 }
@@ -53,7 +66,7 @@ export default function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
   const { lang } = useI18n();
   const link = useState(accountLinkInUrl)[0];
   const [mode, setMode] = useState<Mode>(link.verify ? 'verifying' : link.reset ? 'reset' : link.forgot ? 'forgot' : 'login');
-  const [options, setOptions] = useState({ signup: false, recovery: false });
+  const [options, setOptions] = useState<{ signup: boolean; recovery: boolean; sso?: boolean }>({ signup: false, recovery: false });
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
@@ -62,7 +75,7 @@ export default function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
   const [unverified, setUnverified] = useState(false);
   const [su, setSu] = useState({ company: '', name: '', email: '', website: '' });
   const [email, setEmail] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() => ssoErrorInUrl());
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -82,6 +95,10 @@ export default function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
   useEffect(() => {
     if (link.reset || link.forgot) clearLinkFromUrl();
   }, [link.reset, link.forgot]);
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has('sso')) clearLinkFromUrl();
+  }, []);
 
   const go = (m: Mode) => {
     setError(null);
@@ -209,6 +226,20 @@ export default function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
           <Button type="submit" disabled={busy} className="w-full mt-6 h-10 font-semibold">
             {busy ? tr('Checking…') : needTotp ? tr('Verify') : tr('Sign in')}
           </Button>
+          {!needTotp && options.sso && (
+            <>
+              <div className="my-4 flex items-center gap-3 text-[11px] uppercase tracking-wider text-text-tertiary">
+                <span className="h-px flex-1 bg-border-default" />{tr('or')}<span className="h-px flex-1 bg-border-default" />
+              </div>
+              <a
+                href="/api/auth/oidc/start"
+                className="flex h-10 w-full items-center justify-center gap-2 rounded-md border border-border-default bg-bg-input text-sm font-semibold text-text-primary hover:border-accent/60 transition-colors"
+              >
+                <img src="/hackerdo-icon.png" alt="" className="h-5 w-5" />
+                {tr('Sign in with Hacker-Do')}
+              </a>
+            </>
+          )}
           {needTotp ? (
             <button
               type="button"

@@ -53,6 +53,8 @@ export function apiRouter(appVersion: string): express.Router {
   api.post('/auth/login', loginLimiter, handle(authController.login));
   api.post('/auth/logout', handle(authController.logout));
   api.get('/auth/options', handle(authController.options));
+  api.get('/auth/oidc/start', loginLimiter, handle(authController.oidcStart));
+  api.get('/auth/oidc/callback', loginLimiter, handle(authController.oidcCallback));
   api.post('/auth/signup', accountLimiter, handle(authController.signup));
   api.post('/auth/resend-verification', accountLimiter, handle(authController.resendVerification));
   api.post('/auth/verify', loginLimiter, handle(authController.verify));

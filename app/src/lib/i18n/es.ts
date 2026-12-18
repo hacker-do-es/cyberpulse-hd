@@ -37,6 +37,12 @@ export const ES: Record<string, string> = {
 
   // Login
   'Sign in': 'Iniciar sesión',
+  'or': 'o',
+  'Sign in with Hacker-Do': 'Entrar con Hacker-Do',
+  'Your Hacker-Do account is not linked to a CyberPulse user. Sign in with your username and password.': 'Tu cuenta de Hacker-Do no está vinculada a un usuario de CyberPulse. Inicia sesión con tu usuario y contraseña.',
+  'The Hacker-Do sign-in was cancelled.': 'Se canceló el ingreso con Hacker-Do.',
+  'The Hacker-Do sign-in took too long. Try again.': 'El ingreso con Hacker-Do tardó demasiado. Prueba de nuevo.',
+  'The Hacker-Do sign-in is not available right now. Sign in with your username and password.': 'El ingreso con Hacker-Do no está disponible ahora. Inicia sesión con tu usuario y contraseña.',
   'Login failed': 'No se pudo iniciar sesión',
   'Username': 'Usuario',
   'Password': 'Contraseña',

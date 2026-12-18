@@ -10,8 +10,9 @@ import { validatePasswordStrength, verifyPassword } from '../services/auth/passw
 import { totpUri } from '../services/auth/totp';
 import {
   SESSION_COOKIE, confirmTotpEnrolment, createSession, disableTotp, loadSession,
-  sessionCookieOptions, setUserPassword, startTotpEnrolment,
+  sessionCookieOptions, setUserPassword, startTotpEnrolment, toSessionUser,
 } from '../services/auth/userService';
+import { OidcError, finishLogin, oidcConfig, startLogin } from '../services/auth/oidc';
 import { login } from '../useCases/login';
 import {
   requestEmailChange, requestPasswordReset, resendVerification, resetPassword, signup, signupEnabled, verifyEmail,
@@ -20,6 +21,21 @@ import { accountMail } from '../config';
 import { ROLE_PERMISSIONS, isPlatformRole } from '../shared/permissions';
 
 const TOTP_ISSUER = 'Hacker-Do CyberPulse';
+const OIDC_COOKIE = 'cp_oidc';
+const OIDC_PATH = '/api/auth/oidc';
+
+function oidcCookieOptions(req: express.Request) {
+  /* Lax: it has to come back on the redirect from the SSO. Only the state, never a credential. */
+  return { ...sessionCookieOptions(req), sameSite: 'lax' as const, path: OIDC_PATH, maxAge: 10 * 60 * 1000 };
+}
+
+function readCookieValue(req: express.Request, name: string): string | null {
+  for (const part of (req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i !== -1 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return null;
+}
 
 async function checkOwnPassword(userId: number, password: unknown): Promise<boolean> {
   const user = userRepository.findById(userId);
@@ -45,7 +61,43 @@ export const authController = {
 
   /* What the login screen may offer. */
   options(_req: express.Request, res: express.Response) {
-    res.json({ signup: signupEnabled(), recovery: accountMail().configured });
+    res.json({ signup: signupEnabled(), recovery: accountMail().configured, sso: Boolean(oidcConfig()) });
+  },
+
+  /* "Sign in with Hacker-Do": off to the SSO. */
+  async oidcStart(req: express.Request, res: express.Response) {
+    const cfg = oidcConfig();
+    if (!cfg) return res.redirect(303, '/');
+    try {
+      const { url, state } = await startLogin(cfg);
+      res.cookie(OIDC_COOKIE, state, oidcCookieOptions(req));
+      res.redirect(303, url);
+    } catch (err) {
+      audit({ action: 'auth.sso', detail: `start failed: ${(err as Error).message}`, level: 'error', ip: req.ip ?? null });
+      res.redirect(303, '/?sso=error');
+    }
+  },
+
+  /* Back from the SSO. */
+  async oidcCallback(req: express.Request, res: express.Response) {
+    const cfg = oidcConfig();
+    if (!cfg) return res.redirect(303, '/');
+    const cookieState = readCookieValue(req, OIDC_COOKIE);
+    res.clearCookie(OIDC_COOKIE, { ...oidcCookieOptions(req), maxAge: undefined });
+    try {
+      const { localUser, ssoUser } = await finishLogin(cfg, req.query as Record<string, unknown>, cookieState);
+      const row = userRepository.findByUsername(localUser);
+      const tenantOk = !row?.tenantId || tenantRepository.findById(row.tenantId)?.active;
+      if (!row || !row.active || !tenantOk) throw new OidcError('not_linked', `${ssoUser} -> ${localUser}: no active user`);
+      const user = toSessionUser(row);
+      audit({ action: 'auth.login', detail: `ok (sso ${ssoUser})`, userId: user.id, username: user.username, tenantId: user.tenantId ?? null, ip: req.ip ?? null });
+      res.cookie(SESSION_COOKIE, createSession(user), sessionCookieOptions(req));
+      res.redirect(303, '/');
+    } catch (err) {
+      const code = err instanceof OidcError ? err.code : 'error';
+      audit({ action: 'auth.login', detail: `failed (sso): ${(err as Error).message}`, level: 'warn', ip: req.ip ?? null });
+      res.redirect(303, `/?sso=${code}`);
+    }
   },
 
   async signup(req: express.Request, res: express.Response) {

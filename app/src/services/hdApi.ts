@@ -73,7 +73,7 @@ export const authApi = {
   login: (username: string, password: string, totp?: string) =>
     call<{ ok: true }>('POST', '/api/auth/login', { username, password, totp }),
   logout: () => call<{ ok: true }>('POST', '/api/auth/logout'),
-  options: () => call<{ signup: boolean; recovery: boolean }>('GET', '/api/auth/options'),
+  options: () => call<{ signup: boolean; recovery: boolean; sso?: boolean }>('GET', '/api/auth/options'),
   signup: (b: { company: string; name: string; email: string; password: string; language: string; website: string }) =>
     call<{ ok: true }>('POST', '/api/auth/signup', b),
   resendVerification: (email: string) => call<{ ok: true }>('POST', '/api/auth/resend-verification', { email }),
